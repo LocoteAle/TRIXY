@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -21,7 +21,8 @@ function ContenidoEstudiante() {
   const [errorSala, setErrorSala] = useState("");
   const [respuestaTexto, setRespuestaTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
-  const [enviadaOk, setEnviadaOk] = useState(false);
+  const [yaRespondio, setYaRespondio] = useState(false);
+  const [respuestaGuardada, setRespuestaGuardada] = useState("");
 
   useEffect(() => {
     if (!salaActiva) {
@@ -61,6 +62,27 @@ function ContenidoEstudiante() {
     };
   }, [salaActiva]);
 
+  // Verifica en el navegador si el estudiante ya respondió ESTA pregunta específica
+  useEffect(() => {
+    const preguntaId = sala?.pregunta?.id;
+    if (!salaActiva || !preguntaId) {
+      setYaRespondio(false);
+      setRespuestaGuardada("");
+      return;
+    }
+
+    const clave = `trixy_resp_${salaActiva}_${preguntaId}`;
+    const guardada = localStorage.getItem(clave);
+    if (guardada !== null) {
+      setYaRespondio(true);
+      setRespuestaGuardada(guardada);
+    } else {
+      setYaRespondio(false);
+      setRespuestaGuardada("");
+      setRespuestaTexto("");
+    }
+  }, [salaActiva, sala?.pregunta?.id]);
+
   const handleUnirse = async (e: React.FormEvent) => {
     e.preventDefault();
     const limpio = codigoInput.trim().toUpperCase();
@@ -79,15 +101,22 @@ function ContenidoEstudiante() {
   };
 
   const handleEnviar = async (valorAEnviar: string) => {
-    if (!salaActiva || !valorAEnviar.trim() || enviando) return;
+    const preguntaId = sala?.pregunta?.id;
+    if (!salaActiva || !preguntaId || !valorAEnviar.trim() || enviando || yaRespondio) {
+      return;
+    }
+
     setEnviando(true);
-    setEnviadaOk(false);
     const actualizada = await enviarRespuesta(salaActiva, valorAEnviar);
     setEnviando(false);
+
     if (actualizada) {
+      const clave = `trixy_resp_${salaActiva}_${preguntaId}`;
+      localStorage.setItem(clave, valorAEnviar.trim());
       setSala(actualizada);
       setRespuestaTexto("");
-      setEnviadaOk(true);
+      setRespuestaGuardada(valorAEnviar.trim());
+      setYaRespondio(true);
     }
   };
 
@@ -171,7 +200,21 @@ function ContenidoEstudiante() {
               {sala.pregunta.enunciado}
             </h2>
 
-            {!sala.pregunta.abierta ? (
+            {yaRespondio ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-1">
+                <p className="text-sm font-semibold text-emerald-800">
+                  ¡Tu respuesta fue registrada!
+                </p>
+                {respuestaGuardada && (
+                  <p className="text-xs text-emerald-700">
+                    Enviaste: <span className="font-medium">{respuestaGuardada}</span>
+                  </p>
+                )}
+                <p className="text-xs text-emerald-600 pt-1">
+                  Espera a que el docente lance la siguiente pregunta.
+                </p>
+              </div>
+            ) : !sala.pregunta.abierta ? (
               <p className="text-sm text-slate-500">
                 El docente cerró esta votación.
               </p>
@@ -186,10 +229,7 @@ function ContenidoEstudiante() {
                 <input
                   type="text"
                   value={respuestaTexto}
-                  onChange={(e) => {
-                    setRespuestaTexto(e.target.value);
-                    setEnviadaOk(false);
-                  }}
+                  onChange={(e) => setRespuestaTexto(e.target.value)}
                   placeholder="Escribe una palabra o idea corta..."
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -209,18 +249,12 @@ function ContenidoEstudiante() {
                     type="button"
                     disabled={enviando}
                     onClick={() => void handleEnviar(op)}
-                    className="w-full text-left py-2.5 px-4 rounded-xl border border-slate-300 text-sm font-medium hover:bg-blue-50 hover:border-blue-400"
+                    className="w-full text-left py-2.5 px-4 rounded-xl border border-slate-300 text-sm font-medium hover:bg-blue-50 hover:border-blue-400 disabled:opacity-50"
                   >
                     {op}
                   </button>
                 ))}
               </div>
-            )}
-
-            {enviadaOk && (
-              <p className="text-sm font-medium text-emerald-600">
-                Respuesta enviada
-              </p>
             )}
           </div>
         )}
