@@ -1,20 +1,39 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { User } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
 import {
   cerrarPregunta,
   crearSala,
   lanzarPregunta,
   leerSala,
+  listarSalasDocente,
   suscribirSala,
   type Sala,
   type TipoPregunta,
 } from "@/lib/sala";
 
 export default function DocentePage() {
+  // Autenticación
+  const [usuario, setUsuario] = useState<User | null>(null);
+  const [verificandoAuth, setVerificandoAuth] = useState(true);
+  const [modoRegistro, setModoRegistro] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [errorAuth, setErrorAuth] = useState("");
+  const [mensajeAuth, setMensajeAuth] = useState("");
+  const [enviandoAuth, setEnviandoAuth] = useState(false);
+
+  // Historial de clases
+  const [historial, setHistorial] = useState<Sala[]>([]);
+  const [cargandoHistorial, setCargandoHistorial] = useState(false);
+  const [tituloNuevaClase, setTituloNuevaClase] = useState("");
+  const [creandoClase, setCreandoClase] = useState(false);
+
+  // Clase activa (solo al hacer clic en una del historial)
   const [sala, setSala] = useState<Sala | null>(null);
-  const [cargando, setCargando] = useState(true);
   const [tipo, setTipo] = useState<TipoPregunta>("nube");
   const [enunciado, setEnunciado] = useState("");
   const [opcionesTexto, setOpcionesTexto] = useState("Opción A\nOpción B\nOpción C");
@@ -25,45 +44,105 @@ export default function DocentePage() {
       setOrigen(window.location.origin);
     }
 
-    let cancelado = false;
-    let desuscribir: (() => void) | null = null;
+    supabase.auth.getUser().then(({ data }) => {
+      setUsuario(data.user ?? null);
+      setVerificandoAuth(false);
+    });
 
-    const iniciar = async () => {
-      const guardada =
-        typeof window !== "undefined"
-          ? window.localStorage.getItem("trixy_ultima_sala")
-          : null;
-
-      let actual: Sala | null = null;
-      if (guardada) {
-        actual = await leerSala(guardada);
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUsuario(session?.user ?? null);
+      if (!session?.user) {
+        setSala(null);
+        setHistorial([]);
       }
-      if (!actual) {
-        actual = await crearSala();
-      }
+    });
 
-      if (cancelado) return;
-      setSala(actual);
-      setCargando(false);
-
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem("trixy_ultima_sala", actual.codigo);
-      }
-
-      desuscribir = suscribirSala(actual.codigo, (salaActualizada) => {
-        if (!cancelado && salaActualizada) {
-          setSala(salaActualizada);
-        }
-      });
+    return () => {
+      listener.subscription.unsubscribe();
     };
+  }, []);
 
-    void iniciar();
+  // Cargar historial del docente autenticado
+  useEffect(() => {
+    if (!usuario) return;
+    let cancelado = false;
+    setCargandoHistorial(true);
+
+    listarSalasDocente(usuario.id).then((lista) => {
+      if (!cancelado) {
+        setHistorial(lista);
+        setCargandoHistorial(false);
+      }
+    });
 
     return () => {
       cancelado = true;
-      if (desuscribir) desuscribir();
     };
-  }, []);
+  }, [usuario]);
+
+  // Suscripción Realtime cuando entra a una clase específica
+  useEffect(() => {
+    if (!sala?.codigo) return;
+    const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
+      if (salaActualizada) {
+        setSala(salaActualizada);
+      }
+    });
+    return () => desuscribir();
+  }, [sala?.codigo]);
+
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorAuth("");
+    setMensajeAuth("");
+    setEnviandoAuth(true);
+
+    if (modoRegistro) {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setErrorAuth(error.message);
+      } else if (!data.session) {
+        setMensajeAuth("Cuenta creada. Revisa tu correo para confirmar o inicia sesión.");
+        setModoRegistro(false);
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setErrorAuth("Correo o contraseña incorrectos.");
+      }
+    }
+    setEnviandoAuth(false);
+  };
+
+  const handleCerrarSesion = async () => {
+    await supabase.auth.signOut();
+    setSala(null);
+    setHistorial([]);
+  };
+
+  const handleCrearClase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!usuario || !tituloNuevaClase.trim()) return;
+    setCreandoClase(true);
+
+    const nueva = await crearSala(tituloNuevaClase.trim(), usuario.id);
+    setHistorial((prev) => [nueva, ...prev]);
+    setTituloNuevaClase("");
+    setCreandoClase(false);
+  };
+
+  const handleAbrirClase = async (codigo: string) => {
+    const completa = await leerSala(codigo);
+    if (completa) {
+      setSala(completa);
+    }
+  };
 
   const enlaceEstudiante = useMemo(() => {
     if (!sala) return "";
@@ -77,16 +156,6 @@ export default function DocentePage() {
       enlaceEstudiante
     )}`;
   }, [enlaceEstudiante]);
-
-  const handleNuevaSala = async () => {
-    setCargando(true);
-    const nueva = await crearSala();
-    setSala(nueva);
-    setCargando(false);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("trixy_ultima_sala", nueva.codigo);
-    }
-  };
 
   const handleLanzar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,38 +219,260 @@ export default function DocentePage() {
     return base;
   }, [sala]);
 
-  if (cargando || !sala) {
+  if (verificandoAuth) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-700">
-        Conectando sala con Supabase...
+      <main className="min-h-screen flex items-center justify-center bg-white text-[#14284b]">
+        Verificando sesión...
       </main>
     );
   }
 
+  // VISTA 1: INICIO DE SESIÓN DEL DOCENTE
+  if (!usuario) {
+    return (
+      <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
+        <header className="w-full max-w-5xl mx-auto px-6 py-4 flex items-center justify-between border-b border-slate-100">
+          <Link href="/" className="flex items-center gap-3">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY MENTOR"
+              className="h-12 w-auto object-contain mix-blend-multiply"
+            />
+            <span className="font-extrabold tracking-wide text-lg text-[#14284b]">
+              TRIXY MENTOR
+            </span>
+          </Link>
+          <Link
+            href="/"
+            className="text-sm font-semibold text-slate-600 hover:text-[#14284b]"
+          >
+            Volver al inicio
+          </Link>
+        </header>
+
+        <section className="w-full max-w-md mx-auto px-6 py-10">
+          <div className="text-center mb-6">
+            <span className="inline-block bg-[#7a1c2e]/10 text-[#7a1c2e] text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-3">
+              Acceso Docente
+            </span>
+            <h1 className="text-2xl font-extrabold text-[#14284b]">
+              {modoRegistro ? "Crear cuenta docente" : "Inicia sesión para ver tus clases"}
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Tus clases y preguntas quedarán guardadas solo en tu historial.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleAuth}
+            className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
+          >
+            <div>
+              <label className="block text-sm font-semibold mb-1">
+                Correo electrónico
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="docente@universidad.edu"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#7a1c2e]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-1">
+                Contraseña
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#7a1c2e]"
+              />
+            </div>
+
+            {errorAuth && (
+              <p className="text-xs font-medium text-rose-600 bg-rose-50 p-2.5 rounded-lg">
+                {errorAuth}
+              </p>
+            )}
+
+            {mensajeAuth && (
+              <p className="text-xs font-medium text-emerald-700 bg-emerald-50 p-2.5 rounded-lg">
+                {mensajeAuth}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={enviandoAuth}
+              className="w-full py-3 px-4 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white font-bold text-sm transition disabled:opacity-60"
+            >
+              {enviandoAuth
+                ? "Procesando..."
+                : modoRegistro
+                ? "Registrarme"
+                : "Entrar a mis clases"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setModoRegistro(!modoRegistro);
+                setErrorAuth("");
+                setMensajeAuth("");
+              }}
+              className="w-full text-xs font-semibold text-[#7a1c2e] hover:underline pt-1"
+            >
+              {modoRegistro
+                ? "¿Ya tienes cuenta? Inicia sesión aquí"
+                : "¿Primera vez? Crea tu cuenta de docente"}
+            </button>
+          </form>
+        </section>
+
+        <footer className="text-center py-4 px-6 text-xs text-slate-500 border-t border-slate-100">
+          TRIXY MENTOR · Aula Interactiva en Tiempo Real
+        </footer>
+      </main>
+    );
+  }
+
+  // VISTA 2: HISTORIAL DE CLASES DEL DOCENTE (antes de entrar a preguntas y QR)
+  if (!sala) {
+    return (
+      <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
+        <header className="w-full max-w-5xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100">
+          <Link href="/" className="flex items-center gap-3">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY MENTOR"
+              className="h-12 w-auto object-contain mix-blend-multiply"
+            />
+            <div>
+              <span className="font-extrabold tracking-wide text-lg text-[#14284b] block leading-tight">
+                TRIXY MENTOR
+              </span>
+              <span className="text-xs text-slate-500">{usuario.email}</span>
+            </div>
+          </Link>
+
+          <button
+            type="button"
+            onClick={handleCerrarSesion}
+            className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Cerrar sesión
+          </button>
+        </header>
+
+        <section className="w-full max-w-4xl mx-auto px-6 py-8 flex-1 space-y-8">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
+              Mis clases
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Crea una clase nueva o selecciona una de tu historial para abrir sus preguntas y código QR.
+            </p>
+          </div>
+
+          {/* Crear nueva clase */}
+          <form
+            onSubmit={handleCrearClase}
+            className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row gap-3"
+          >
+            <input
+              type="text"
+              required
+              value={tituloNuevaClase}
+              onChange={(e) => setTituloNuevaClase(e.target.value)}
+              placeholder="Nombre de la clase (ej. Psicología Médica - Semana 4)"
+              className="flex-1 rounded-xl bg-white border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:border-[#7a1c2e]"
+            />
+            <button
+              type="submit"
+              disabled={creandoClase}
+              className="px-6 py-3 rounded-xl bg-[#7a1c2e] hover:bg-[#5e1322] text-white font-bold text-sm transition shrink-0 disabled:opacity-60"
+            >
+              {creandoClase ? "Creando..." : "+ Crear nueva clase"}
+            </button>
+          </form>
+
+          {/* Lista de historial */}
+          <div className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
+              Historial guardado ({historial.length})
+            </h2>
+
+            {cargandoHistorial ? (
+              <p className="text-sm text-slate-500 py-6">Cargando tus clases...</p>
+            ) : historial.length === 0 ? (
+              <div className="border border-dashed border-slate-300 rounded-2xl p-8 text-center text-sm text-slate-500">
+                Aún no tienes clases guardadas. Crea tu primera clase arriba para comenzar.
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 gap-4">
+                {historial.map((item) => (
+                  <button
+                    key={item.codigo}
+                    type="button"
+                    onClick={() => handleAbrirClase(item.codigo)}
+                    className="text-left bg-white border border-slate-200 hover:border-[#7a1c2e] rounded-2xl p-5 shadow-sm transition group"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
+                        Sala {item.codigo}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        {new Date(item.creadaEn).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-base text-[#14284b] group-hover:text-[#7a1c2e] transition">
+                      {item.titulo}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-2">
+                      Clic para entrar a preguntas y QR →
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <footer className="text-center py-4 px-6 text-xs text-slate-500 border-t border-slate-100">
+          TRIXY MENTOR · Aula Interactiva en Tiempo Real
+        </footer>
+      </main>
+    );
+  }
+
+  // VISTA 3: PANEL EN VIVO DE LA CLASE SELECCIONADA
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 p-6">
+    <main className="min-h-screen bg-white text-[#14284b] p-6">
       <div className="max-w-5xl mx-auto space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
           <div>
-            <h1 className="text-2xl font-bold">Panel del Docente</h1>
-            <p className="text-sm text-slate-500">
-              Sincronizado en tiempo real con Supabase
-            </p>
+            <span className="text-xs font-bold uppercase tracking-wider text-[#7a1c2e]">
+              TRIXY MENTOR · Clase activa
+            </span>
+            <h1 className="text-2xl font-extrabold text-[#14284b]">
+              {sala.titulo}
+            </h1>
           </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={handleNuevaSala}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium hover:bg-slate-100"
+              onClick={() => setSala(null)}
+              className="px-4 py-2 rounded-xl border-2 border-[#14284b] text-[#14284b] text-sm font-bold hover:bg-[#14284b] hover:text-white transition"
             >
-              Generar nueva sala
+              ← Mis clases
             </button>
-            <Link
-              href="/"
-              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
-            >
-              Volver al inicio
-            </Link>
           </div>
         </header>
 
@@ -190,7 +481,7 @@ export default function DocentePage() {
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Código de sala
             </span>
-            <div className="text-5xl font-black tracking-widest text-blue-600">
+            <div className="text-5xl font-black tracking-widest text-[#14284b]">
               {sala.codigo}
             </div>
             {qrUrl && (
@@ -205,7 +496,7 @@ export default function DocentePage() {
               <Link
                 href={`/estudiante?sala=${sala.codigo}`}
                 target="_blank"
-                className="text-blue-600 underline"
+                className="text-[#7a1c2e] font-semibold underline"
               >
                 {enlaceEstudiante}
               </Link>
@@ -216,14 +507,14 @@ export default function DocentePage() {
             onSubmit={handleLanzar}
             className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4"
           >
-            <h2 className="text-lg font-semibold">Lanzar actividad en vivo</h2>
+            <h2 className="text-lg font-bold">Lanzar actividad en vivo</h2>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setTipo("nube")}
-                className={`py-2 px-3 rounded-xl text-sm font-medium border ${
+                className={`py-2 px-3 rounded-xl text-sm font-semibold border ${
                   tipo === "nube"
-                    ? "bg-blue-600 text-white border-blue-600"
+                    ? "bg-[#14284b] text-white border-[#14284b]"
                     : "bg-white text-slate-700 border-slate-300"
                 }`}
               >
@@ -232,9 +523,9 @@ export default function DocentePage() {
               <button
                 type="button"
                 onClick={() => setTipo("opcion")}
-                className={`py-2 px-3 rounded-xl text-sm font-medium border ${
+                className={`py-2 px-3 rounded-xl text-sm font-semibold border ${
                   tipo === "opcion"
-                    ? "bg-blue-600 text-white border-blue-600"
+                    ? "bg-[#14284b] text-white border-[#14284b]"
                     : "bg-white text-slate-700 border-slate-300"
                 }`}
               >
@@ -243,7 +534,7 @@ export default function DocentePage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">
+              <label className="block text-sm font-semibold text-slate-700 mb-1">
                 Pregunta para los estudiantes
               </label>
               <input
@@ -251,20 +542,20 @@ export default function DocentePage() {
                 value={enunciado}
                 onChange={(e) => setEnunciado(e.target.value)}
                 placeholder="Ej. ¿Qué tema repasamos hoy?"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
               />
             </div>
 
             {tipo === "opcion" && (
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
                   Opciones (una por línea)
                 </label>
                 <textarea
                   rows={3}
                   value={opcionesTexto}
                   onChange={(e) => setOpcionesTexto(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
                 />
               </div>
             )}
@@ -272,7 +563,7 @@ export default function DocentePage() {
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="submit"
-                className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#7a1c2e] text-white text-sm font-bold hover:bg-[#5e1322]"
               >
                 Lanzar pregunta
               </button>
@@ -291,7 +582,7 @@ export default function DocentePage() {
 
         <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-lg font-bold">
               Resultados en vivo ({sala.respuestas.length} respuestas)
             </h2>
             {sala.pregunta && (
@@ -309,11 +600,11 @@ export default function DocentePage() {
 
           {!sala.pregunta ? (
             <p className="text-sm text-slate-500">
-              Aún no lanzaste ninguna pregunta en esta sala.
+              Aún no lanzaste ninguna pregunta en esta clase.
             </p>
           ) : (
             <>
-              <p className="text-base font-medium text-slate-800">
+              <p className="text-base font-semibold text-[#14284b]">
                 {sala.pregunta.enunciado}
               </p>
 
@@ -330,10 +621,10 @@ export default function DocentePage() {
                         style={{
                           fontSize: `${Math.min(36, 15 + cantidad * 4)}px`,
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 font-bold border border-blue-200"
+                        className="px-3 py-1.5 rounded-xl bg-[#14284b]/5 text-[#14284b] font-bold border border-[#14284b]/20"
                       >
                         {palabra}{" "}
-                        <span className="text-xs font-normal text-blue-500">
+                        <span className="text-xs font-normal text-[#7a1c2e]">
                           ({cantidad})
                         </span>
                       </span>
@@ -358,7 +649,7 @@ export default function DocentePage() {
                         <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
                           <div
                             style={{ width: `${pct}%` }}
-                            className="h-full bg-blue-600 transition-all"
+                            className="h-full bg-[#7a1c2e] transition-all"
                           />
                         </div>
                       </div>
