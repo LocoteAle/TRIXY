@@ -655,4 +655,21 @@ export default function DocentePage() {
                             {item.votos} ({pct}%)
                           </span>
                         </div>
-                        <div className="w-full h-
+                        <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${pct}%` }}
+                            className="h-full bg-[#7a1c2e] transition-all"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
