@@ -19,6 +19,15 @@ export type Respuesta = {
   ts: number;
 };
 
+export type PreguntaHistorial = {
+  id: string;
+  tipo: TipoPregunta;
+  enunciado: string;
+  opciones: string[];
+  respuestas: Respuesta[];
+  cerradaEn: number;
+};
+
 export type Sala = {
   codigo: string;
   titulo: string;
@@ -26,6 +35,7 @@ export type Sala = {
   creadaEn: number;
   pregunta: PreguntaActiva | null;
   respuestas: Respuesta[];
+  historialPreguntas: PreguntaHistorial[];
 };
 
 const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -64,6 +74,26 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
   }));
 
+  const rawPregunta = (filaSala.pregunta as Record<string, unknown> | null) ?? null;
+  const historialPreguntas: PreguntaHistorial[] = Array.isArray(
+    rawPregunta?._historial
+  )
+    ? (rawPregunta._historial as PreguntaHistorial[])
+    : [];
+
+  let preguntaActual: PreguntaActiva | null = null;
+  if (rawPregunta && rawPregunta.enunciado) {
+    preguntaActual = {
+      id: String(rawPregunta.id ?? ""),
+      tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
+      enunciado: String(rawPregunta.enunciado ?? ""),
+      opciones: Array.isArray(rawPregunta.opciones)
+        ? (rawPregunta.opciones as string[])
+        : [],
+      abierta: Boolean(rawPregunta.abierta),
+    };
+  }
+
   return {
     codigo: String(filaSala.codigo),
     titulo: String(filaSala.titulo ?? `Clase ${filaSala.codigo}`),
@@ -71,8 +101,9 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     creadaEn: filaSala.creada_en
       ? new Date(String(filaSala.creada_en)).getTime()
       : Date.now(),
-    pregunta: (filaSala.pregunta as PreguntaActiva | null) ?? null,
+    pregunta: preguntaActual,
     respuestas,
+    historialPreguntas,
   };
 }
 
@@ -85,16 +116,39 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
 
   if (error || !data) return [];
 
-  return data.map((fila: Record<string, unknown>) => ({
-    codigo: String(fila.codigo),
-    titulo: String(fila.titulo ?? `Clase ${fila.codigo}`),
-    docenteId: fila.docente_id ? String(fila.docente_id) : null,
-    creadaEn: fila.creada_en
-      ? new Date(String(fila.creada_en)).getTime()
-      : Date.now(),
-    pregunta: (fila.pregunta as PreguntaActiva | null) ?? null,
-    respuestas: [],
-  }));
+  return data.map((fila: Record<string, unknown>) => {
+    const rawPregunta = (fila.pregunta as Record<string, unknown> | null) ?? null;
+    const historialPreguntas: PreguntaHistorial[] = Array.isArray(
+      rawPregunta?._historial
+    )
+      ? (rawPregunta._historial as PreguntaHistorial[])
+      : [];
+
+    let preguntaActual: PreguntaActiva | null = null;
+    if (rawPregunta && rawPregunta.enunciado) {
+      preguntaActual = {
+        id: String(rawPregunta.id ?? ""),
+        tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
+        enunciado: String(rawPregunta.enunciado ?? ""),
+        opciones: Array.isArray(rawPregunta.opciones)
+          ? (rawPregunta.opciones as string[])
+          : [],
+        abierta: Boolean(rawPregunta.abierta),
+      };
+    }
+
+    return {
+      codigo: String(fila.codigo),
+      titulo: String(fila.titulo ?? `Clase ${fila.codigo}`),
+      docenteId: fila.docente_id ? String(fila.docente_id) : null,
+      creadaEn: fila.creada_en
+        ? new Date(String(fila.creada_en)).getTime()
+        : Date.now(),
+      pregunta: preguntaActual,
+      respuestas: [],
+      historialPreguntas,
+    };
+  });
 }
 
 export async function crearSala(titulo?: string, docenteId?: string): Promise<Sala> {
@@ -113,7 +167,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
         codigo,
         titulo: tituloFinal,
         docente_id: docenteId ?? null,
-        pregunta: null,
+        pregunta: { _historial: [] },
       });
 
       if (!error) {
@@ -124,6 +178,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
           creadaEn: Date.now(),
           pregunta: null,
           respuestas: [],
+          historialPreguntas: [],
         };
       }
     }
@@ -134,7 +189,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
     codigo: respaldo,
     titulo: tituloFinal,
     docente_id: docenteId ?? null,
-    pregunta: null,
+    pregunta: { _historial: [] },
   });
   return {
     codigo: respaldo,
@@ -143,6 +198,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
     creadaEn: Date.now(),
     pregunta: null,
     respuestas: [],
+    historialPreguntas: [],
   };
 }
 
@@ -157,7 +213,23 @@ export async function lanzarPregunta(
   opciones: string[] = []
 ): Promise<Sala | null> {
   const codigoLimpio = codigo.trim().toUpperCase();
-  const pregunta: PreguntaActiva = {
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual) return null;
+
+  const historialActualizado: PreguntaHistorial[] = [...actual.historialPreguntas];
+
+  if (actual.pregunta && actual.pregunta.enunciado) {
+    historialActualizado.unshift({
+      id: actual.pregunta.id,
+      tipo: actual.pregunta.tipo,
+      enunciado: actual.pregunta.enunciado,
+      opciones: actual.pregunta.opciones,
+      respuestas: actual.respuestas,
+      cerradaEn: Date.now(),
+    });
+  }
+
+  const nuevaPregunta: PreguntaActiva = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     tipo,
     enunciado: enunciado.trim(),
@@ -169,7 +241,12 @@ export async function lanzarPregunta(
 
   const { error } = await supabase
     .from("salas")
-    .update({ pregunta })
+    .update({
+      pregunta: {
+        ...nuevaPregunta,
+        _historial: historialActualizado,
+      },
+    })
     .eq("codigo", codigoLimpio);
 
   if (error) return null;
@@ -188,7 +265,12 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
 
   const { error } = await supabase
     .from("salas")
-    .update({ pregunta: cerrada })
+    .update({
+      pregunta: {
+        ...cerrada,
+        _historial: actual.historialPreguntas,
+      },
+    })
     .eq("codigo", codigoLimpio);
 
   if (error) return null;
