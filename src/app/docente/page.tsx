@@ -669,6 +669,47 @@ export default function DocentePage() {
             </>
           )}
         </section>
+
+        {sala.historialPreguntas.length > 0 && (
+          <section className="bg-slate-50 p-6 rounded-2xl border border-slate-200 space-y-4">
+            <h2 className="text-lg font-bold text-[#14284b]">
+              Preguntas anteriores en esta clase ({sala.historialPreguntas.length})
+            </h2>
+            <div className="space-y-3">
+              {sala.historialPreguntas.map((hist, idx) => (
+                <div
+                  key={hist.id}
+                  className="bg-white p-4 rounded-xl border border-slate-200 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="font-bold text-[#7a1c2e]">
+                      Pregunta #{sala.historialPreguntas.length - idx} ·{" "}
+                      {hist.tipo === "nube" ? "Nube de Palabras" : "Opción Múltiple"}
+                    </span>
+                    <span>{hist.respuestas.length} respuestas</span>
+                  </div>
+                  <p className="font-semibold text-sm text-[#14284b]">
+                    {hist.enunciado}
+                  </p>
+                  {hist.respuestas.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {hist.respuestas.map((r) => (
+                        <span
+                          key={r.id}
+                          className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700"
+                        >
+                          {r.valor}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">Sin respuestas registradas.</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </main>
   );
