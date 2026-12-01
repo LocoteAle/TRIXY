@@ -135,39 +135,43 @@ function ContenidoEstudiante() {
 
   return (
     <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
-      <header className="w-full max-w-2xl mx-auto px-5 py-3.5 flex items-center justify-between gap-3 border-b border-slate-100">
-        <Link href="/" className="flex items-center shrink-0">
-          <img
-            src="/logo-trixy.png"
-            alt="TRIXY MENTOR"
-            className="h-12 sm:h-14 w-auto object-contain mix-blend-multiply"
-          />
-        </Link>
-
-        {salaActiva && !errorSala ? (
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-xs font-extrabold tracking-widest uppercase px-3 py-1.5 rounded-lg bg-[#14284b]/10 text-[#14284b]">
-              Sala {salaActiva}
-            </span>
-            <button
-              type="button"
-              onClick={handleCambiarSala}
-              className="text-xs font-semibold text-slate-600 hover:text-[#7a1c2e] px-2 py-1"
-            >
-              Salir
-            </button>
-          </div>
-        ) : (
-          <Link
-            href="/"
-            className="text-xs font-semibold text-slate-600 hover:text-[#14284b]"
-          >
-            Inicio
+      <header className="w-full max-w-xl mx-auto px-5 pt-4 pb-3 border-b border-slate-100 space-y-2.5">
+        <div className="flex justify-center">
+          <Link href="/" className="inline-flex items-center justify-center">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY MENTOR"
+              className="h-20 sm:h-24 w-auto object-contain mix-blend-multiply"
+            />
           </Link>
-        )}
+        </div>
+
+        <div className="flex items-center justify-between pt-1 border-t border-slate-50">
+          {salaActiva && !errorSala ? (
+            <>
+              <span className="text-xs font-extrabold tracking-widest uppercase px-3 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
+                Sala {salaActiva}
+              </span>
+              <button
+                type="button"
+                onClick={handleCambiarSala}
+                className="text-xs font-semibold text-slate-600 hover:text-[#7a1c2e] px-2 py-1"
+              >
+                Salir
+              </button>
+            </>
+          ) : (
+            <Link
+              href="/"
+              className="text-xs font-semibold text-slate-600 hover:text-[#14284b] ml-auto"
+            >
+              Inicio
+            </Link>
+          )}
+        </div>
       </header>
 
-      <section className="w-full max-w-xl mx-auto px-5 py-8 flex-1 flex flex-col justify-center">
+      <section className="w-full max-w-xl mx-auto px-5 pt-5 pb-8 flex-1 flex flex-col justify-start">
         {!salaActiva || errorSala ? (
           <div className="space-y-6">
             <div className="text-center space-y-2">
@@ -231,7 +235,7 @@ function ContenidoEstudiante() {
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {sala.titulo && (
               <div className="text-center">
                 <span className="text-xs font-semibold text-slate-500">
