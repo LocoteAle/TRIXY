@@ -135,21 +135,18 @@ function ContenidoEstudiante() {
 
   return (
     <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
-      <header className="w-full max-w-2xl mx-auto px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-slate-100">
-        <Link href="/" className="flex items-center gap-3">
+      <header className="w-full max-w-2xl mx-auto px-5 py-3.5 flex items-center justify-between gap-3 border-b border-slate-100">
+        <Link href="/" className="flex items-center shrink-0">
           <img
             src="/logo-trixy.png"
             alt="TRIXY MENTOR"
-            className="h-14 sm:h-16 w-auto object-contain mix-blend-multiply"
+            className="h-12 sm:h-14 w-auto object-contain mix-blend-multiply"
           />
-          <span className="text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#7a1c2e]/10 text-[#7a1c2e]">
-            Aula Estudiante
-          </span>
         </Link>
 
         {salaActiva && !errorSala ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-extrabold tracking-widest uppercase px-3 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-extrabold tracking-widest uppercase px-3 py-1.5 rounded-lg bg-[#14284b]/10 text-[#14284b]">
               Sala {salaActiva}
             </span>
             <button
