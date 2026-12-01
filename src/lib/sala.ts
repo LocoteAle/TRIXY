@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { supabase } from "@/lib/supabase";
 
@@ -21,6 +21,8 @@ export type Respuesta = {
 
 export type Sala = {
   codigo: string;
+  titulo: string;
+  docenteId: string | null;
   creadaEn: number;
   pregunta: PreguntaActiva | null;
   respuestas: Respuesta[];
@@ -43,7 +45,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
 
   const { data: filaSala, error: errSala } = await supabase
     .from("salas")
-    .select("codigo, creada_en, pregunta")
+    .select("codigo, titulo, docente_id, creada_en, pregunta")
     .eq("codigo", codigoLimpio)
     .maybeSingle();
 
@@ -64,6 +66,8 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
 
   return {
     codigo: String(filaSala.codigo),
+    titulo: String(filaSala.titulo ?? `Clase ${filaSala.codigo}`),
+    docenteId: filaSala.docente_id ? String(filaSala.docente_id) : null,
     creadaEn: filaSala.creada_en
       ? new Date(String(filaSala.creada_en)).getTime()
       : Date.now(),
@@ -72,7 +76,30 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
   };
 }
 
-export async function crearSala(): Promise<Sala> {
+export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
+  const { data, error } = await supabase
+    .from("salas")
+    .select("codigo, titulo, docente_id, creada_en, pregunta")
+    .eq("docente_id", docenteId)
+    .order("creada_en", { ascending: false });
+
+  if (error || !data) return [];
+
+  return data.map((fila: Record<string, unknown>) => ({
+    codigo: String(fila.codigo),
+    titulo: String(fila.titulo ?? `Clase ${fila.codigo}`),
+    docenteId: fila.docente_id ? String(fila.docente_id) : null,
+    creadaEn: fila.creada_en
+      ? new Date(String(fila.creada_en)).getTime()
+      : Date.now(),
+    pregunta: (fila.pregunta as PreguntaActiva | null) ?? null,
+    respuestas: [],
+  }));
+}
+
+export async function crearSala(titulo?: string, docenteId?: string): Promise<Sala> {
+  const tituloFinal = titulo?.trim() || "Clase sin título";
+
   for (let intento = 0; intento < 8; intento++) {
     const codigo = generarCodigoAleatorio(4);
     const { data: existente } = await supabase
@@ -84,12 +111,16 @@ export async function crearSala(): Promise<Sala> {
     if (!existente) {
       const { error } = await supabase.from("salas").insert({
         codigo,
+        titulo: tituloFinal,
+        docente_id: docenteId ?? null,
         pregunta: null,
       });
 
       if (!error) {
         return {
           codigo,
+          titulo: tituloFinal,
+          docenteId: docenteId ?? null,
           creadaEn: Date.now(),
           pregunta: null,
           respuestas: [],
@@ -99,9 +130,16 @@ export async function crearSala(): Promise<Sala> {
   }
 
   const respaldo = generarCodigoAleatorio(4);
-  await supabase.from("salas").upsert({ codigo: respaldo, pregunta: null });
+  await supabase.from("salas").upsert({
+    codigo: respaldo,
+    titulo: tituloFinal,
+    docente_id: docenteId ?? null,
+    pregunta: null,
+  });
   return {
     codigo: respaldo,
+    titulo: tituloFinal,
+    docenteId: docenteId ?? null,
     creadaEn: Date.now(),
     pregunta: null,
     respuestas: [],
@@ -131,7 +169,8 @@ export async function lanzarPregunta(
 
   const { error } = await supabase
     .from("salas")
-    .upsert({ codigo: codigoLimpio, pregunta });
+    .update({ pregunta })
+    .eq("codigo", codigoLimpio);
 
   if (error) return null;
   return armarSalaCompleta(codigoLimpio);
@@ -224,4 +263,3 @@ export function suscribirSala(
     void supabase.removeChannel(canal);
   };
 }
-
