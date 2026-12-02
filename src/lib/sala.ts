@@ -2,13 +2,14 @@
 
 import { supabase } from "@/lib/supabase";
 
-export type TipoPregunta = "nube" | "opcion";
+export type TipoPregunta = "nube" | "opcion" | "test";
 
 export type PreguntaActiva = {
   id: string;
   tipo: TipoPregunta;
   enunciado: string;
   opciones: string[];
+  opcionesCorrectas?: string[];
   abierta: boolean;
   reseteadaEn?: number;
 };
@@ -26,6 +27,7 @@ export type SlidePregunta = {
   tipo: TipoPregunta;
   enunciado: string;
   opciones: string[];
+  opcionesCorrectas?: string[];
   abierta: boolean;
   respuestas: Respuesta[];
   reseteadaEn?: number;
@@ -36,6 +38,7 @@ export type PreguntaHistorial = {
   tipo: TipoPregunta;
   enunciado: string;
   opciones: string[];
+  opcionesCorrectas?: string[];
   respuestas: Respuesta[];
   cerradaEn: number;
 };
@@ -113,6 +116,9 @@ function extraerSlidesYActiva(
           tipo: (s.tipo as TipoPregunta) ?? "nube",
           enunciado: String(s.enunciado ?? ""),
           opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
+          opcionesCorrectas: Array.isArray(s.opcionesCorrectas)
+            ? (s.opcionesCorrectas as string[])
+            : [],
           abierta: s.abierta !== false,
           respuestas: Array.isArray(s.respuestas)
             ? (s.respuestas as Respuesta[]).map((r) => ({
@@ -138,6 +144,9 @@ function extraerSlidesYActiva(
         enunciado: String(rawPregunta.enunciado ?? ""),
         opciones: Array.isArray(rawPregunta.opciones)
           ? (rawPregunta.opciones as string[])
+          : [],
+        opcionesCorrectas: Array.isArray(rawPregunta.opcionesCorrectas)
+          ? (rawPregunta.opcionesCorrectas as string[])
           : [],
         abierta: Boolean(rawPregunta.abierta),
         respuestas: respuestasEnTabla.map((r) => ({ ...r, slideId: idUnico })),
@@ -167,6 +176,7 @@ function extraerSlidesYActiva(
         tipo: activa.tipo,
         enunciado: activa.enunciado,
         opciones: activa.opciones,
+        opcionesCorrectas: activa.opcionesCorrectas ?? [],
         abierta: activa.abierta,
         reseteadaEn: rondaSlide,
       },
@@ -522,7 +532,8 @@ export async function agregarSlide(
   codigo: string,
   tipo: TipoPregunta,
   enunciado: string,
-  opciones: string[] = []
+  opciones: string[] = [],
+  opcionesCorrectas: string[] = []
 ): Promise<Sala | null> {
   const codigoLimpio = codigo.trim().toUpperCase();
   const actual = await armarSalaCompleta(codigoLimpio);
@@ -537,11 +548,14 @@ export async function agregarSlide(
     (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
   const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
+  const tieneOpciones = tipo === "opcion" || tipo === "test";
+
   const nuevoSlide: SlidePregunta = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     tipo,
     enunciado: enunciado.trim(),
-    opciones: tipo === "opcion" ? opciones : [],
+    opciones: tieneOpciones ? opciones : [],
+    opcionesCorrectas: tipo === "test" ? opcionesCorrectas : [],
     abierta: true,
     respuestas: [],
   };
@@ -555,6 +569,7 @@ export async function agregarSlide(
     tipo: activa.tipo,
     enunciado: activa.enunciado,
     opciones: activa.opciones,
+    opcionesCorrectas: activa.opcionesCorrectas ?? [],
     abierta: activa.abierta,
     reseteadaEn: activa.reseteadaEn,
   };
@@ -606,6 +621,7 @@ export async function seleccionarSlide(
     tipo: destino.tipo,
     enunciado: destino.enunciado,
     opciones: destino.opciones,
+    opcionesCorrectas: destino.opcionesCorrectas ?? [],
     abierta: destino.abierta,
     reseteadaEn: destino.reseteadaEn,
   };
@@ -684,6 +700,7 @@ export async function eliminarSlide(
     tipo: destino.tipo,
     enunciado: destino.enunciado,
     opciones: destino.opciones,
+    opcionesCorrectas: destino.opcionesCorrectas ?? [],
     abierta: destino.abierta,
     reseteadaEn: destino.reseteadaEn,
   };
@@ -710,9 +727,16 @@ export async function lanzarPregunta(
   codigo: string,
   tipo: TipoPregunta,
   enunciado: string,
-  opciones: string[] = []
+  opciones: string[] = [],
+  opcionesCorrectas: string[] = []
 ): Promise<Sala | null> {
-  const conSlide = await agregarSlide(codigo, tipo, enunciado, opciones);
+  const conSlide = await agregarSlide(
+    codigo,
+    tipo,
+    enunciado,
+    opciones,
+    opcionesCorrectas
+  );
   if (!conSlide) return null;
   return seleccionarSlide(codigo, conSlide.slides.length - 1);
 }
