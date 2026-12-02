@@ -43,6 +43,8 @@ function ContenidoEstudiante() {
   const [cargando, setCargando] = useState(Boolean(salaParam));
   const [errorSala, setErrorSala] = useState("");
   const [respuestaTexto, setRespuestaTexto] = useState("");
+  const [seleccionadas, setSeleccionadas] = useState<string[]>([]);
+  const [comentarioTexto, setComentarioTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [yaRespondio, setYaRespondio] = useState(false);
   const [respuestaGuardada, setRespuestaGuardada] = useState("");
@@ -100,6 +102,8 @@ function ContenidoEstudiante() {
     if (!salaActiva || !preguntaId) {
       setYaRespondio(false);
       setRespuestaGuardada("");
+      setSeleccionadas([]);
+      setComentarioTexto("");
       return;
     }
 
@@ -111,6 +115,8 @@ function ContenidoEstudiante() {
       setYaRespondio(false);
       setRespuestaGuardada("");
       setRespuestaTexto("");
+      setSeleccionadas([]);
+      setComentarioTexto("");
       return;
     }
 
@@ -122,6 +128,8 @@ function ContenidoEstudiante() {
       setYaRespondio(false);
       setRespuestaGuardada("");
       setRespuestaTexto("");
+      setSeleccionadas([]);
+      setComentarioTexto("");
     }
   }, [
     salaActiva,
@@ -160,12 +168,24 @@ function ContenidoEstudiante() {
     setErrorSala("");
   };
 
-  const handleEnviar = async (valorAEnviar: string) => {
+  const alternarSeleccionMultiple = (opcion: string) => {
+    setSeleccionadas((prev) =>
+      prev.includes(opcion)
+        ? prev.filter((item) => item !== opcion)
+        : [...prev, opcion]
+    );
+  };
+
+  const handleEnviar = async (
+    valorAEnviar: string,
+    listaMultiple?: string[]
+  ) => {
     const preguntaId = sala?.pregunta?.id;
+    const tieneLista = listaMultiple && listaMultiple.length > 0;
     if (
       !salaActiva ||
       !preguntaId ||
-      !valorAEnviar.trim() ||
+      (!valorAEnviar.trim() && !tieneLista) ||
       enviando ||
       yaRespondio ||
       sala?.esperandoQr
@@ -174,19 +194,34 @@ function ContenidoEstudiante() {
     }
 
     const rondaId = sala?.pregunta?.reseteadaEn ?? 0;
+    const resumenVisible = tieneLista
+      ? listaMultiple.join(", ")
+      : valorAEnviar.trim();
+
     setEnviando(true);
-    const actualizada = await enviarRespuesta(salaActiva, valorAEnviar);
+    const actualizada = await enviarRespuesta(
+      salaActiva,
+      tieneLista ? listaMultiple[0] : valorAEnviar,
+      "Estudiante",
+      tieneLista ? listaMultiple : undefined,
+      comentarioTexto
+    );
     setEnviando(false);
 
     if (actualizada) {
       const clave = `trixy_resp_${salaActiva}_${preguntaId}_${rondaId}`;
-      localStorage.setItem(clave, valorAEnviar.trim());
+      localStorage.setItem(clave, resumenVisible);
       setSala(actualizada);
       setRespuestaTexto("");
-      setRespuestaGuardada(valorAEnviar.trim());
+      setSeleccionadas([]);
+      setComentarioTexto("");
+      setRespuestaGuardada(resumenVisible);
       setYaRespondio(true);
     }
   };
+
+  const permiteComentarios = Boolean(sala?.pregunta?.config?.permitirComentarios);
+  const permiteMultiples = Boolean(sala?.pregunta?.config?.respuestasMultiples);
 
   return (
     <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
@@ -364,6 +399,15 @@ function ContenidoEstudiante() {
                     placeholder="Escribe una palabra o concepto corto..."
                     className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm text-[#14284b] focus:outline-none focus:border-[#7a1c2e] transition"
                   />
+                  {permiteComentarios && (
+                    <input
+                      type="text"
+                      value={comentarioTexto}
+                      onChange={(e) => setComentarioTexto(e.target.value)}
+                      placeholder="Comentario opcional para explicar tu respuesta..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-[#14284b] focus:bg-white focus:outline-none focus:border-[#7a1c2e] transition"
+                    />
+                  )}
                   <button
                     type="submit"
                     disabled={enviando || !respuestaTexto.trim()}
@@ -372,25 +416,105 @@ function ContenidoEstudiante() {
                     {enviando ? "Enviando..." : "Enviar respuesta"}
                   </button>
                 </form>
+              ) : permiteMultiples ? (
+                <div className="space-y-3">
+                  <p className="text-xs font-semibold text-indigo-700">
+                    Selecciona una o más opciones y luego envía tu respuesta:
+                  </p>
+                  <div className="space-y-2.5">
+                    {sala.pregunta.opciones.map((op, index) => {
+                      const letra = String.fromCharCode(65 + index);
+                      const marcada = seleccionadas.includes(op);
+                      return (
+                        <button
+                          key={op}
+                          type="button"
+                          disabled={enviando}
+                          onClick={() => alternarSeleccionMultiple(op)}
+                          className={`w-full text-left py-3 px-4 rounded-xl border-2 text-sm font-semibold text-[#14284b] flex items-center justify-between gap-3 transition disabled:opacity-50 ${
+                            marcada
+                              ? "border-[#7a1c2e] bg-[#7a1c2e]/5"
+                              : "border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 transition ${
+                                marcada
+                                  ? "bg-[#7a1c2e] text-white"
+                                  : "bg-[#14284b]/10 text-[#14284b]"
+                              }`}
+                            >
+                              {letra}
+                            </span>
+                            <span>{op}</span>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center text-xs font-black shrink-0 ${
+                              marcada
+                                ? "bg-[#7a1c2e] border-[#7a1c2e] text-white"
+                                : "border-slate-300 text-transparent"
+                            }`}
+                          >
+                            ✓
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {permiteComentarios && (
+                    <input
+                      type="text"
+                      value={comentarioTexto}
+                      onChange={(e) => setComentarioTexto(e.target.value)}
+                      placeholder="Comentario opcional para explicar tu elección..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-[#14284b] focus:bg-white focus:outline-none focus:border-[#7a1c2e] transition"
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={enviando || seleccionadas.length === 0}
+                    onClick={() => void handleEnviar("", seleccionadas)}
+                    className="w-full py-3.5 px-4 rounded-xl bg-[#7a1c2e] hover:bg-[#5e1322] text-white text-sm font-bold transition disabled:opacity-50"
+                  >
+                    {enviando
+                      ? "Enviando..."
+                      : `Enviar respuestas (${seleccionadas.length})`}
+                  </button>
+                </div>
               ) : (
-                <div className="space-y-2.5">
-                  {sala.pregunta.opciones.map((op, index) => {
-                    const letra = String.fromCharCode(65 + index);
-                    return (
-                      <button
-                        key={op}
-                        type="button"
-                        disabled={enviando}
-                        onClick={() => void handleEnviar(op)}
-                        className="w-full text-left py-3 px-4 rounded-xl border-2 border-slate-200 hover:border-[#7a1c2e] hover:bg-[#7a1c2e]/5 text-sm font-semibold text-[#14284b] flex items-center gap-3 transition disabled:opacity-50 group"
-                      >
-                        <span className="w-7 h-7 rounded-lg bg-[#14284b]/10 group-hover:bg-[#7a1c2e] group-hover:text-white text-[#14284b] text-xs font-extrabold flex items-center justify-center shrink-0 transition">
-                          {letra}
-                        </span>
-                        <span>{op}</span>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-3">
+                  <div className="space-y-2.5">
+                    {sala.pregunta.opciones.map((op, index) => {
+                      const letra = String.fromCharCode(65 + index);
+                      return (
+                        <button
+                          key={op}
+                          type="button"
+                          disabled={enviando}
+                          onClick={() => void handleEnviar(op)}
+                          className="w-full text-left py-3 px-4 rounded-xl border-2 border-slate-200 hover:border-[#7a1c2e] hover:bg-[#7a1c2e]/5 text-sm font-semibold text-[#14284b] flex items-center gap-3 transition disabled:opacity-50 group"
+                        >
+                          <span className="w-7 h-7 rounded-lg bg-[#14284b]/10 group-hover:bg-[#7a1c2e] group-hover:text-white text-[#14284b] text-xs font-extrabold flex items-center justify-center shrink-0 transition">
+                            {letra}
+                          </span>
+                          <span>{op}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {permiteComentarios && (
+                    <input
+                      type="text"
+                      value={comentarioTexto}
+                      onChange={(e) => setComentarioTexto(e.target.value)}
+                      placeholder="Comentario opcional (se enviará al elegir una opción)..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-[#14284b] focus:bg-white focus:outline-none focus:border-[#7a1c2e] transition"
+                    />
+                  )}
                 </div>
               )}
             </div>
