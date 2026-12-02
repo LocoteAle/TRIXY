@@ -100,8 +100,6 @@ export default function DocentePage() {
     if (!sala?.codigo) return;
     const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
       if (!salaActualizada) return;
-      // Si acabamos de cambiar de slide manualmente hace menos de 1.5s,
-      // conservamos el índice elegido por el docente y solo actualizamos las respuestas
       if (Date.now() < bloqueoRealtimeHastaRef.current) {
         setSala((prev) =>
           prev
@@ -150,6 +148,34 @@ export default function DocentePage() {
     }
   }, []);
 
+  const salirDeClase = useCallback(() => {
+    setMostrarQrModal(false);
+    setModoPresentacion(false);
+    setAvisoSala("");
+    setSala(null);
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  // Sincronizar cuando el usuario sale de pantalla completa con Esc del navegador
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && modoPresentacion) {
+        setModoPresentacion(false);
+        setSala((actual) => {
+          if (actual && actual.slides.length > 0) {
+            setSlideVista(actual.slideIndex >= 0 ? actual.slideIndex : 0);
+          }
+          return actual;
+        });
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, [modoPresentacion]);
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorAuth("");
@@ -180,9 +206,8 @@ export default function DocentePage() {
   };
 
   const handleCerrarSesion = async () => {
-    salirPresentacion();
+    salirDeClase();
     await supabase.auth.signOut();
-    setSala(null);
     setHistorial([]);
   };
 
@@ -216,7 +241,6 @@ export default function DocentePage() {
     setEliminandoCodigo(null);
   };
 
-  // Abrir en modo Edición
   const handleEditarClase = async (codigo: string) => {
     setAvisoSala("");
     setAbriendoCodigo(codigo);
@@ -235,12 +259,10 @@ export default function DocentePage() {
     }
   };
 
-  // Abrir directo en modo Presentación / Pantalla completa con el QR grande inicial
   const handleComenzarClase = async (codigo: string) => {
     setAvisoSala("");
     setAbriendoCodigo(codigo);
 
-    // Solicitamos pantalla completa inmediatamente dentro del gesto de clic del usuario
     if (typeof document !== "undefined" && !document.fullscreenElement) {
       void document.documentElement.requestFullscreen?.().catch(() => {});
     }
@@ -309,7 +331,6 @@ export default function DocentePage() {
     }
   };
 
-  // Cambio de diapositiva INSTANTÁNEO en UI + sincronización en segundo plano
   const cambiarSlideInstantaneo = useCallback(
     (nuevoIndice: number) => {
       if (!sala) return;
@@ -383,22 +404,41 @@ export default function DocentePage() {
     }
   }, [sala, modoPresentacion, indiceActual, cambiarSlideInstantaneo]);
 
-  // Soporte para control presentador láser y teclas de dirección
+  // Teclado y presentador: Escape sale de clase/presentación; flechas/arriba/abajo cambian slides
   useEffect(() => {
     if (!sala) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (mostrarQrModal) {
+          setMostrarQrModal(false);
+          return;
+        }
+        if (modoPresentacion) {
+          e.preventDefault();
+          salirPresentacion();
+          return;
+        }
+        e.preventDefault();
+        salirDeClase();
+        return;
+      }
+
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
       if (
         e.key === "ArrowRight" ||
         e.key === "PageDown" ||
-        (modoPresentacion && e.key === " ")
+        (modoPresentacion && (e.key === "ArrowDown" || e.key === " "))
       ) {
         e.preventDefault();
         irSiguiente();
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      } else if (
+        e.key === "ArrowLeft" ||
+        e.key === "PageUp" ||
+        (modoPresentacion && e.key === "ArrowUp")
+      ) {
         e.preventDefault();
         irAnterior();
       }
@@ -406,7 +446,15 @@ export default function DocentePage() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sala, modoPresentacion, irSiguiente, irAnterior]);
+  }, [
+    sala,
+    mostrarQrModal,
+    modoPresentacion,
+    salirPresentacion,
+    salirDeClase,
+    irSiguiente,
+    irAnterior,
+  ]);
 
   const handleEliminarSlide = async (indice: number) => {
     if (!sala || guardandoSlide) return;
@@ -765,7 +813,7 @@ export default function DocentePage() {
             {!modoPresentacion && (
               <button
                 type="button"
-                onClick={() => setSala(null)}
+                onClick={salirDeClase}
                 className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-[#14284b] hover:bg-slate-100 transition shrink-0"
               >
                 ← Mis clases
@@ -774,7 +822,7 @@ export default function DocentePage() {
             <div className="min-w-0">
               {!modoPresentacion && (
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#7a1c2e] block">
-                  TRIXY MENTOR · Edición de clase
+                  TRIXY MENTOR · Edición de clase (Esc para salir)
                 </span>
               )}
               <h1 className="text-lg sm:text-xl font-extrabold text-[#14284b] truncate">
@@ -807,7 +855,7 @@ export default function DocentePage() {
                 onClick={salirPresentacion}
                 className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition"
               >
-                Salir de presentación
+                Salir de presentación (Esc)
               </button>
             ) : (
               <button
@@ -916,8 +964,8 @@ export default function DocentePage() {
 
               <p className="text-xs sm:text-sm text-slate-500">
                 {totalSlides > 0
-                  ? "Pulsa «Comenzar preguntas →» o usa la flecha derecha de tu presentador."
-                  : "Sal de presentación para agregar preguntas a esta clase."}
+                  ? "Pulsa «Comenzar preguntas →» o usa las flechas / arriba-abajo de tu presentador."
+                  : "Pulsa Esc para salir de presentación y agregar preguntas a esta clase."}
               </p>
             </div>
           ) : !sala.pregunta ? (
@@ -927,7 +975,7 @@ export default function DocentePage() {
               </p>
               <p className="text-sm text-slate-500">
                 {modoPresentacion
-                  ? "Sal de presentación para agregar slides a esta clase."
+                  ? "Pulsa Esc para salir de presentación y agregar slides a esta clase."
                   : "Agrega tu primer slide más abajo para comenzar a recibir respuestas en vivo."}
               </p>
             </div>
