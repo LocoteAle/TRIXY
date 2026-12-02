@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
@@ -45,6 +45,7 @@ export default function DocentePage() {
   const [cambiandoSlide, setCambiandoSlide] = useState(false);
   const [mostrarQrModal, setMostrarQrModal] = useState(false);
   const [origen, setOrigen] = useState("");
+  const presentacionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -99,6 +100,29 @@ export default function DocentePage() {
     return () => desuscribir();
   }, [sala?.codigo]);
 
+  const activarPresentacion = async () => {
+    setModoPresentacion(true);
+    if (typeof document !== "undefined" && !document.fullscreenElement) {
+      try {
+        const target = presentacionRef.current ?? document.documentElement;
+        await target.requestFullscreen?.();
+      } catch {
+        // Si el navegador bloquea pantalla completa automática, se mantiene la vista limpia expandida
+      }
+    }
+  };
+
+  const salirPresentacion = async () => {
+    setModoPresentacion(false);
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      try {
+        await document.exitFullscreen?.();
+      } catch {
+        // Ignorar si ya no está en pantalla completa
+      }
+    }
+  };
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorAuth("");
@@ -129,10 +153,10 @@ export default function DocentePage() {
   };
 
   const handleCerrarSesion = async () => {
+    await salirPresentacion();
     await supabase.auth.signOut();
     setSala(null);
     setHistorial([]);
-    setModoPresentacion(false);
   };
 
   const handleCrearClase = async (e: React.FormEvent) => {
@@ -533,7 +557,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: SALA DE CLASE (MODO PREPARACIÓN VS MODO PRESENTACIÓN LIMPIO)
+  // VISTA 3: SALA DE CLASE (MODO PREPARACIÓN VS PANTALLA COMPLETA DE PRESENTACIÓN)
   const totalSlides = sala.slides.length;
   const indiceActual = sala.slideIndex;
   const tieneAnterior = indiceActual > 0;
@@ -541,201 +565,250 @@ export default function DocentePage() {
   const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
 
   return (
-    <main className="min-h-screen bg-slate-50/70 text-[#14284b] p-4 sm:p-6">
-      <div className="max-w-5xl mx-auto space-y-5">
-        {/* BARRA SUPERIOR COMPACTA CON CÓDIGO, BOTÓN QR Y BOTÓN PRESENTACIÓN */}
-        <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3 min-w-0">
-            {!modoPresentacion && (
-              <button
-                type="button"
-                onClick={() => setSala(null)}
-                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-[#14284b] hover:bg-slate-100 transition shrink-0"
-              >
-                ← Clases
-              </button>
-            )}
-            <div className="min-w-0">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#7a1c2e] block">
-                {modoPresentacion
-                  ? "TRIXY MENTOR · Modo presentación"
-                  : "TRIXY MENTOR · Preparación de clase"}
-              </span>
-              <h1 className="text-lg sm:text-xl font-extrabold text-[#14284b] truncate">
-                {sala.titulo}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600">
-              Sala{" "}
-              <span className="font-black tracking-widest text-[#14284b] ml-1">
-                {sala.codigo}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setMostrarQrModal(true)}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition"
-            >
-              Mostrar QR
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModoPresentacion(!modoPresentacion)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
-                modoPresentacion
-                  ? "bg-slate-800 hover:bg-slate-900 text-white"
-                  : "bg-[#14284b] hover:bg-[#0d1b33] text-white"
-              }`}
-            >
-              {modoPresentacion ? "Salir de presentación" : "▶ Presentación"}
-            </button>
-          </div>
-        </header>
-
-        {/* ESCENARIO PRINCIPAL DE PREGUNTA Y RESPUESTAS DEL SLIDE */}
-        <section className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
-                {totalSlides > 0
-                  ? `Slide ${indiceActual + 1} de ${totalSlides}`
-                  : "Sin slide activo"}
-              </span>
-              {sala.pregunta && (
-                <span
-                  className={`text-xs font-semibold px-3 py-1 rounded-full ${
-                    sala.pregunta.abierta
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-slate-200 text-slate-700"
-                  }`}
-                >
-                  {sala.pregunta.abierta ? "Recibiendo respuestas" : "Votación cerrada"}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500 mr-1">
-                {sala.respuestas.length}{" "}
-                {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
-              </span>
-              {sala.pregunta?.abierta && (
+    <main
+      ref={presentacionRef}
+      className={
+        modoPresentacion
+          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-slate-50 text-[#14284b] p-4 sm:p-8 flex flex-col justify-between"
+          : "min-h-screen bg-slate-50/70 text-[#14284b] p-4 sm:p-6"
+      }
+    >
+      <div
+        className={
+          modoPresentacion
+            ? "max-w-6xl w-full mx-auto flex-1 flex flex-col justify-between gap-5"
+            : "max-w-5xl mx-auto space-y-5"
+        }
+      >
+        <div className="space-y-5">
+          {/* BARRA SUPERIOR COMPACTA CON CÓDIGO, BOTÓN QR Y BOTÓN PRESENTACIÓN */}
+          <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex items-center gap-3 min-w-0">
+              {!modoPresentacion && (
                 <button
                   type="button"
-                  onClick={handleCerrar}
-                  className="px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50"
+                  onClick={() => setSala(null)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-[#14284b] hover:bg-slate-100 transition shrink-0"
                 >
-                  Cerrar votación
+                  ← Clases
                 </button>
               )}
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#7a1c2e] block">
+                  {modoPresentacion
+                    ? "TRIXY MENTOR · Pantalla completa de clase"
+                    : "TRIXY MENTOR · Preparación de clase"}
+                </span>
+                <h1 className="text-lg sm:text-xl font-extrabold text-[#14284b] truncate">
+                  {sala.titulo}
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600">
+                Sala{" "}
+                <span className="font-black tracking-widest text-[#14284b] ml-1">
+                  {sala.codigo}
+                </span>
+              </div>
+
               <button
                 type="button"
-                disabled={!tieneAnterior || cambiandoSlide}
-                onClick={() => handleCambiarSlide(indiceActual - 1)}
-                className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-[#14284b] hover:bg-slate-100 disabled:opacity-40 transition"
+                onClick={() => setMostrarQrModal(true)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition"
               >
-                ← Anterior
+                Mostrar QR
               </button>
-              <button
-                type="button"
-                disabled={!tieneSiguiente || cambiandoSlide}
-                onClick={() => handleCambiarSlide(indiceActual + 1)}
-                className="px-4 py-1.5 rounded-xl bg-[#7a1c2e] text-white text-xs font-bold hover:bg-[#5e1322] disabled:opacity-40 transition"
-              >
-                Siguiente →
-              </button>
-            </div>
-          </div>
 
-          {!sala.pregunta ? (
-            <div className="py-12 text-center space-y-2">
-              <p className="text-base font-bold text-[#14284b]">
-                Aún no hay una pregunta proyectada en esta clase
-              </p>
-              <p className="text-sm text-slate-500">
-                {modoPresentacion
-                  ? "Sal del modo presentación para agregar slides a esta clase."
-                  : "Agrega tu primer slide más abajo para comenzar a recibir respuestas en vivo."}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#14284b] leading-snug">
-                {sala.pregunta.enunciado}
-              </h2>
-
-              {sala.pregunta.tipo === "nube" ? (
-                conteoPalabras.length === 0 ? (
-                  <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">
-                    Esperando palabras de los estudiantes...
-                  </div>
-                ) : (
-                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 flex flex-wrap items-center justify-center gap-3.5 min-h-[220px]">
-                    {conteoPalabras.map(([palabra, cantidad]) => (
-                      <span
-                        key={palabra}
-                        style={{
-                          fontSize: `${Math.min(40, 17 + cantidad * 4)}px`,
-                        }}
-                        className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
-                      >
-                        {palabra}{" "}
-                        <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
-                          {cantidad}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                )
+              {modoPresentacion ? (
+                <button
+                  type="button"
+                  onClick={() => void salirPresentacion()}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition"
+                >
+                  Salir de presentación
+                </button>
               ) : (
-                <div className="space-y-3.5">
-                  {conteoOpciones.map((item, idx) => {
-                    const pct =
-                      totalVotosOpciones > 0
-                        ? Math.round((item.votos / totalVotosOpciones) * 100)
-                        : 0;
-                    return (
-                      <div
-                        key={item.opcion}
-                        className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-4">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-7 h-7 rounded-full bg-[#14284b] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <span className="font-bold text-sm sm:text-base text-[#14284b]">
-                              {item.opcion}
-                            </span>
-                          </div>
-                          <span className="text-sm font-extrabold text-[#14284b] shrink-0">
-                            {pct}%{" "}
-                            <span className="text-xs font-semibold text-slate-500 ml-1">
-                              ({item.votos})
-                            </span>
-                          </span>
-                        </div>
-                        <div className="w-full h-3 bg-white rounded-full overflow-hidden border border-slate-200/70">
-                          <div
-                            style={{ width: `${pct}%` }}
-                            className="h-full bg-[#7a1c2e] transition-all duration-300"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void activarPresentacion()}
+                  className="px-4 py-2 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition"
+                >
+                  ▶ Presentación
+                </button>
               )}
             </div>
-          )}
-        </section>
+          </header>
 
-        {/* ZONA DE EDICIÓN / CREACIÓN DE SLIDES (SOLO VISIBLE FUERA DE MODO PRESENTACIÓN) */}
+          {/* ESCENARIO PRINCIPAL DE PREGUNTA Y RESPUESTAS DEL SLIDE */}
+          <section
+            className={
+              modoPresentacion
+                ? "bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm space-y-7"
+                : "bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6"
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
+                  {totalSlides > 0
+                    ? `Slide ${indiceActual + 1} de ${totalSlides}`
+                    : "Sin slide activo"}
+                </span>
+                {sala.pregunta && (
+                  <span
+                    className={`text-xs font-semibold px-3 py-1 rounded-full ${
+                      sala.pregunta.abierta
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {sala.pregunta.abierta ? "Recibiendo respuestas" : "Votación cerrada"}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-500 mr-1">
+                  {sala.respuestas.length}{" "}
+                  {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
+                </span>
+                {sala.pregunta?.abierta && (
+                  <button
+                    type="button"
+                    onClick={handleCerrar}
+                    className="px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50"
+                  >
+                    Cerrar votación
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!tieneAnterior || cambiandoSlide}
+                  onClick={() => handleCambiarSlide(indiceActual - 1)}
+                  className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-[#14284b] hover:bg-slate-100 disabled:opacity-40 transition"
+                >
+                  ← Anterior
+                </button>
+                <button
+                  type="button"
+                  disabled={!tieneSiguiente || cambiandoSlide}
+                  onClick={() => handleCambiarSlide(indiceActual + 1)}
+                  className="px-4 py-1.5 rounded-xl bg-[#7a1c2e] text-white text-xs font-bold hover:bg-[#5e1322] disabled:opacity-40 transition"
+                >
+                  Siguiente →
+                </button>
+              </div>
+            </div>
+
+            {!sala.pregunta ? (
+              <div className="py-12 text-center space-y-2">
+                <p className="text-base font-bold text-[#14284b]">
+                  Aún no hay una pregunta proyectada en esta clase
+                </p>
+                <p className="text-sm text-slate-500">
+                  {modoPresentacion
+                    ? "Sal de presentación para agregar slides a esta clase."
+                    : "Agrega tu primer slide más abajo para comenzar a recibir respuestas en vivo."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <h2
+                  className={
+                    modoPresentacion
+                      ? "text-2xl sm:text-3xl font-extrabold text-[#14284b] leading-snug"
+                      : "text-xl sm:text-2xl font-extrabold text-[#14284b] leading-snug"
+                  }
+                >
+                  {sala.pregunta.enunciado}
+                </h2>
+
+                {sala.pregunta.tipo === "nube" ? (
+                  conteoPalabras.length === 0 ? (
+                    <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-sm text-slate-400">
+                      Esperando palabras de los estudiantes...
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        modoPresentacion
+                          ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-8 flex flex-wrap items-center justify-center gap-4 min-h-[280px]"
+                          : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 flex flex-wrap items-center justify-center gap-3.5 min-h-[220px]"
+                      }
+                    >
+                      {conteoPalabras.map(([palabra, cantidad]) => (
+                        <span
+                          key={palabra}
+                          style={{
+                            fontSize: `${Math.min(44, 18 + cantidad * 4)}px`,
+                          }}
+                          className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
+                        >
+                          {palabra}{" "}
+                          <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
+                            {cantidad}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-3.5">
+                    {conteoOpciones.map((item, idx) => {
+                      const pct =
+                        totalVotosOpciones > 0
+                          ? Math.round((item.votos / totalVotosOpciones) * 100)
+                          : 0;
+                      return (
+                        <div
+                          key={item.opcion}
+                          className={
+                            modoPresentacion
+                              ? "rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-2.5"
+                              : "rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-2"
+                          }
+                        >
+                          <div className="flex items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="w-8 h-8 rounded-full bg-[#14284b] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <span
+                                className={
+                                  modoPresentacion
+                                    ? "font-bold text-base sm:text-lg text-[#14284b]"
+                                    : "font-bold text-sm sm:text-base text-[#14284b]"
+                                }
+                              >
+                                {item.opcion}
+                              </span>
+                            </div>
+                            <span className="text-sm sm:text-base font-extrabold text-[#14284b] shrink-0">
+                              {pct}%{" "}
+                              <span className="text-xs font-semibold text-slate-500 ml-1">
+                                ({item.votos})
+                              </span>
+                            </span>
+                          </div>
+                          <div className="w-full h-3.5 bg-white rounded-full overflow-hidden border border-slate-200/70">
+                            <div
+                              style={{ width: `${pct}%` }}
+                              className="h-full bg-[#7a1c2e] transition-all duration-300"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* ZONA DE EDICIÓN / CREACIÓN DE SLIDES (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
         {!modoPresentacion && (
           <section className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
