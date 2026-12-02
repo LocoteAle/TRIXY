@@ -110,10 +110,6 @@ function extraerSlidesYActiva(
       slideIndex = 0;
     }
     const activa = slides[slideIndex];
-    const respuestasActivas =
-      Array.isArray(activa.respuestas) && activa.respuestas.length > 0
-        ? activa.respuestas
-        : respuestasEnTabla;
     return {
       preguntaActual: {
         id: activa.id,
@@ -185,7 +181,9 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
 
   const activaSlide = slides[slideIndex];
   const respuestasSlide =
-    activaSlide && Array.isArray(activaSlide.respuestas) && activaSlide.respuestas.length > 0
+    activaSlide &&
+    Array.isArray(activaSlide.respuestas) &&
+    activaSlide.respuestas.length > 0
       ? activaSlide.respuestas
       : respuestas;
 
