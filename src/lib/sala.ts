@@ -495,6 +495,47 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
   return armarSalaCompleta(codigoLimpio);
 }
 
+export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  if (!codigoLimpio) return null;
+
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual) return null;
+
+  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+
+  const preguntaReabierta: PreguntaActiva | null = actual.pregunta
+    ? { ...actual.pregunta, abierta: true }
+    : null;
+
+  const slidesReseteados = actual.slides.map((s, idx) =>
+    idx === actual.slideIndex
+      ? { ...s, abierta: true, respuestas: [] }
+      : s
+  );
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        preguntaReabierta,
+        slidesReseteados,
+        actual.slideIndex,
+        actual.historialPreguntas
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
+  if (error) return null;
+
+  return {
+    ...actual,
+    pregunta: preguntaReabierta,
+    respuestas: [],
+    slides: slidesReseteados,
+  };
+}
+
 export async function enviarRespuesta(
   codigo: string,
   valor: string,
