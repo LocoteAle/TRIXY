@@ -3,6 +3,19 @@
 import { supabase } from "@/lib/supabase";
 
 export type TipoPregunta = "nube" | "opcion" | "test";
+export type TipoVisualizacion = "barras" | "donut" | "nube";
+
+export type ConfigPregunta = {
+  visualizacion: TipoVisualizacion;
+  respuestasMultiples: boolean;
+  permitirComentarios: boolean;
+};
+
+export const CONFIG_DEFECTO: ConfigPregunta = {
+  visualizacion: "barras",
+  respuestasMultiples: false,
+  permitirComentarios: false,
+};
 
 export type PreguntaActiva = {
   id: string;
@@ -10,6 +23,7 @@ export type PreguntaActiva = {
   enunciado: string;
   opciones: string[];
   opcionesCorrectas?: string[];
+  config?: ConfigPregunta;
   abierta: boolean;
   reseteadaEn?: number;
 };
@@ -18,6 +32,8 @@ export type Respuesta = {
   id: string;
   nombre: string;
   valor: string;
+  valores?: string[];
+  comentario?: string;
   ts: number;
   slideId?: string;
 };
@@ -28,6 +44,7 @@ export type SlidePregunta = {
   enunciado: string;
   opciones: string[];
   opcionesCorrectas?: string[];
+  config?: ConfigPregunta;
   abierta: boolean;
   respuestas: Respuesta[];
   reseteadaEn?: number;
@@ -39,6 +56,7 @@ export type PreguntaHistorial = {
   enunciado: string;
   opciones: string[];
   opcionesCorrectas?: string[];
+  config?: ConfigPregunta;
   respuestas: Respuesta[];
   cerradaEn: number;
 };
@@ -59,6 +77,7 @@ export type Sala = {
 
 const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const VENTANA_ACTIVO_MS = 10000;
+const SEPARADOR_COMENTARIO = " ||COMENTARIO|| ";
 
 function generarCodigoAleatorio(longitud = 4): string {
   let codigo = "";
@@ -82,6 +101,51 @@ function limpiarConectadosActivos(
     }
   }
   return mapa;
+}
+
+function normalizarConfig(
+  rawConfig: unknown,
+  tipo: TipoPregunta
+): ConfigPregunta {
+  const obj =
+    rawConfig && typeof rawConfig === "object"
+      ? (rawConfig as Record<string, unknown>)
+      : {};
+  const visValida =
+    obj.visualizacion === "barras" ||
+    obj.visualizacion === "donut" ||
+    obj.visualizacion === "nube"
+      ? obj.visualizacion
+      : tipo === "nube"
+      ? "nube"
+      : "barras";
+
+  return {
+    visualizacion: visValida,
+    respuestasMultiples: Boolean(obj.respuestasMultiples),
+    permitirComentarios: Boolean(obj.permitirComentarios),
+  };
+}
+
+function serializarValorConComentario(valor: string, comentario?: string): string {
+  const limpio = valor.trim();
+  const com = comentario?.trim();
+  if (!com) return limpio;
+  return `${limpio}${SEPARADOR_COMENTARIO}${com}`;
+}
+
+function deserializarValorDB(rawValor: string): {
+  valor: string;
+  comentario?: string;
+} {
+  if (rawValor.includes(SEPARADOR_COMENTARIO)) {
+    const [parteValor, parteComentario] = rawValor.split(SEPARADOR_COMENTARIO);
+    return {
+      valor: (parteValor ?? "").trim(),
+      comentario: (parteComentario ?? "").trim() || undefined,
+    };
+  }
+  return { valor: rawValor.trim() };
 }
 
 function extraerSlidesYActiva(
@@ -111,14 +175,16 @@ function extraerSlidesYActiva(
         const sId = String(
           s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         );
+        const sTipo = (s.tipo as TipoPregunta) ?? "nube";
         return {
           id: sId,
-          tipo: (s.tipo as TipoPregunta) ?? "nube",
+          tipo: sTipo,
           enunciado: String(s.enunciado ?? ""),
           opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
           opcionesCorrectas: Array.isArray(s.opcionesCorrectas)
             ? (s.opcionesCorrectas as string[])
             : [],
+          config: normalizarConfig(s.config, sTipo),
           abierta: s.abierta !== false,
           respuestas: Array.isArray(s.respuestas)
             ? (s.respuestas as Respuesta[]).map((r) => ({
@@ -137,10 +203,11 @@ function extraerSlidesYActiva(
 
   if (slides.length === 0 && rawPregunta && rawPregunta.enunciado) {
     const idUnico = String(rawPregunta.id ?? `${Date.now()}`);
+    const pTipo = (rawPregunta.tipo as TipoPregunta) ?? "nube";
     slides = [
       {
         id: idUnico,
-        tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
+        tipo: pTipo,
         enunciado: String(rawPregunta.enunciado ?? ""),
         opciones: Array.isArray(rawPregunta.opciones)
           ? (rawPregunta.opciones as string[])
@@ -148,6 +215,7 @@ function extraerSlidesYActiva(
         opcionesCorrectas: Array.isArray(rawPregunta.opcionesCorrectas)
           ? (rawPregunta.opcionesCorrectas as string[])
           : [],
+        config: normalizarConfig(rawPregunta.config, pTipo),
         abierta: Boolean(rawPregunta.abierta),
         respuestas: respuestasEnTabla.map((r) => ({ ...r, slideId: idUnico })),
         reseteadaEn:
@@ -177,6 +245,7 @@ function extraerSlidesYActiva(
         enunciado: activa.enunciado,
         opciones: activa.opciones,
         opcionesCorrectas: activa.opcionesCorrectas ?? [],
+        config: normalizarConfig(activa.config, activa.tipo),
         abierta: activa.abierta,
         reseteadaEn: rondaSlide,
       },
@@ -237,12 +306,16 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     .order("creada_en", { ascending: true });
 
   const respuestasTabla: Respuesta[] = (filasResp ?? []).map(
-    (r: Record<string, unknown>) => ({
-      id: String(r.id),
-      nombre: String(r.nombre ?? "Estudiante"),
-      valor: String(r.valor ?? ""),
-      ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
-    })
+    (r: Record<string, unknown>) => {
+      const parsed = deserializarValorDB(String(r.valor ?? ""));
+      return {
+        id: String(r.id),
+        nombre: String(r.nombre ?? "Estudiante"),
+        valor: parsed.valor,
+        comentario: parsed.comentario,
+        ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
+      };
+    }
   );
 
   const rawPregunta =
@@ -533,7 +606,8 @@ export async function agregarSlide(
   tipo: TipoPregunta,
   enunciado: string,
   opciones: string[] = [],
-  opcionesCorrectas: string[] = []
+  opcionesCorrectas: string[] = [],
+  config: ConfigPregunta = CONFIG_DEFECTO
 ): Promise<Sala | null> {
   const codigoLimpio = codigo.trim().toUpperCase();
   const actual = await armarSalaCompleta(codigoLimpio);
@@ -549,6 +623,7 @@ export async function agregarSlide(
   const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const tieneOpciones = tipo === "opcion" || tipo === "test";
+  const configNormalizada = normalizarConfig(config, tipo);
 
   const nuevoSlide: SlidePregunta = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -556,6 +631,7 @@ export async function agregarSlide(
     enunciado: enunciado.trim(),
     opciones: tieneOpciones ? opciones : [],
     opcionesCorrectas: tipo === "test" ? opcionesCorrectas : [],
+    config: configNormalizada,
     abierta: true,
     respuestas: [],
   };
@@ -570,6 +646,7 @@ export async function agregarSlide(
     enunciado: activa.enunciado,
     opciones: activa.opciones,
     opcionesCorrectas: activa.opcionesCorrectas ?? [],
+    config: normalizarConfig(activa.config, activa.tipo),
     abierta: activa.abierta,
     reseteadaEn: activa.reseteadaEn,
   };
@@ -622,6 +699,7 @@ export async function seleccionarSlide(
     enunciado: destino.enunciado,
     opciones: destino.opciones,
     opcionesCorrectas: destino.opcionesCorrectas ?? [],
+    config: normalizarConfig(destino.config, destino.tipo),
     abierta: destino.abierta,
     reseteadaEn: destino.reseteadaEn,
   };
@@ -701,6 +779,7 @@ export async function eliminarSlide(
     enunciado: destino.enunciado,
     opciones: destino.opciones,
     opcionesCorrectas: destino.opcionesCorrectas ?? [],
+    config: normalizarConfig(destino.config, destino.tipo),
     abierta: destino.abierta,
     reseteadaEn: destino.reseteadaEn,
   };
@@ -728,14 +807,16 @@ export async function lanzarPregunta(
   tipo: TipoPregunta,
   enunciado: string,
   opciones: string[] = [],
-  opcionesCorrectas: string[] = []
+  opcionesCorrectas: string[] = [],
+  config: ConfigPregunta = CONFIG_DEFECTO
 ): Promise<Sala | null> {
   const conSlide = await agregarSlide(
     codigo,
     tipo,
     enunciado,
     opciones,
-    opcionesCorrectas
+    opcionesCorrectas,
+    config
   );
   if (!conSlide) return null;
   return seleccionarSlide(codigo, conSlide.slides.length - 1);
@@ -842,11 +923,16 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
 export async function enviarRespuesta(
   codigo: string,
   valor: string,
-  nombre = "Estudiante"
+  nombre = "Estudiante",
+  valoresSeleccionados?: string[],
+  comentario?: string
 ): Promise<Sala | null> {
   const codigoLimpio = codigo.trim().toUpperCase();
   const limpia = valor.trim();
-  if (!limpia) return null;
+  const comentarioLimpio = comentario?.trim() || undefined;
+  if (!limpia && (!valoresSeleccionados || valoresSeleccionados.length === 0)) {
+    return null;
+  }
 
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual?.pregunta || !actual.pregunta.abierta || actual.esperandoQr) {
@@ -865,23 +951,35 @@ export async function enviarRespuesta(
   const slideActiva = actual.slides[actual.slideIndex];
   const slideIdActual = slideActiva?.id ?? actual.pregunta.id;
 
-  const nuevaRespuesta: Respuesta = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    nombre: nombre.trim() || "Estudiante",
-    valor: limpia,
-    ts: Date.now(),
-    slideId: slideIdActual,
-  };
+  const listaValores =
+    valoresSeleccionados && valoresSeleccionados.length > 0
+      ? valoresSeleccionados.map((v) => v.trim()).filter(Boolean)
+      : [limpia];
 
-  await supabase.from("respuestas").insert({
-    sala_codigo: codigoLimpio,
-    nombre: nuevaRespuesta.nombre,
-    valor: limpia,
-  });
+  const nuevasRespuestas: Respuesta[] = listaValores.map((val, i) => ({
+    id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+    nombre: nombre.trim() || "Estudiante",
+    valor: val,
+    valores: listaValores.length > 1 ? listaValores : undefined,
+    comentario: i === 0 ? comentarioLimpio : undefined,
+    ts: Date.now() + i,
+    slideId: slideIdActual,
+  }));
+
+  for (let i = 0; i < listaValores.length; i++) {
+    await supabase.from("respuestas").insert({
+      sala_codigo: codigoLimpio,
+      nombre: nombre.trim() || "Estudiante",
+      valor: serializarValorConComentario(
+        listaValores[i],
+        i === 0 ? comentarioLimpio : undefined
+      ),
+    });
+  }
 
   const respuestasDelSlide = [
     ...(slideActiva?.respuestas ?? actual.respuestas),
-    nuevaRespuesta,
+    ...nuevasRespuestas,
   ];
 
   const slidesActualizados = actual.slides.map((s, idx) =>
