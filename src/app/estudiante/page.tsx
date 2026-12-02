@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -33,6 +33,32 @@ function obtenerParticipanteId(): string {
   return existente;
 }
 
+function evaluarAcierto(
+  respuestasElegidas: string[],
+  opcionesCorrectas?: string[]
+): boolean | null {
+  if (!opcionesCorrectas || opcionesCorrectas.length === 0) return null;
+  const elegidasNorm = respuestasElegidas
+    .map((r) => r.trim().toLowerCase())
+    .filter(Boolean);
+  if (elegidasNorm.length === 0) return null;
+
+  const correctasSet = new Set(
+    opcionesCorrectas.map((c) => c.trim().toLowerCase())
+  );
+
+  // Si es selección múltiple y hay varias correctas, validamos coincidencia exacta;
+  // si marcó una sola, basta con que pertenezca al conjunto de correctas.
+  if (elegidasNorm.length > 1) {
+    return (
+      elegidasNorm.length === correctasSet.size &&
+      elegidasNorm.every((item) => correctasSet.has(item))
+    );
+  }
+
+  return correctasSet.has(elegidasNorm[0]);
+}
+
 function ContenidoEstudiante() {
   const searchParams = useSearchParams();
   const salaParam = (searchParams.get("sala") ?? "").trim().toUpperCase();
@@ -49,6 +75,7 @@ function ContenidoEstudiante() {
   const [enviando, setEnviando] = useState(false);
   const [yaRespondio, setYaRespondio] = useState(false);
   const [respuestaGuardada, setRespuestaGuardada] = useState("");
+  const [listaGuardada, setListaGuardada] = useState<string[]>([]);
 
   const refrescarSalaManual = useCallback(async () => {
     if (!salaActiva) return;
@@ -117,6 +144,7 @@ function ContenidoEstudiante() {
     if (!salaActiva || !preguntaId || sala?.esperandoQr) {
       setYaRespondio(false);
       setRespuestaGuardada("");
+      setListaGuardada([]);
       setSeleccionadas([]);
       setComentarioTexto("");
       return;
@@ -129,6 +157,7 @@ function ContenidoEstudiante() {
       limpiarClavesPregunta(salaActiva, preguntaId);
       setYaRespondio(false);
       setRespuestaGuardada("");
+      setListaGuardada([]);
       setRespuestaTexto("");
       setSeleccionadas([]);
       setComentarioTexto("");
@@ -139,9 +168,20 @@ function ContenidoEstudiante() {
     if (guardada !== null) {
       setYaRespondio(true);
       setRespuestaGuardada(guardada);
+      try {
+        const parsed = JSON.parse(
+          localStorage.getItem(`${claveActual}_lista`) ?? "[]"
+        );
+        setListaGuardada(
+          Array.isArray(parsed) && parsed.length > 0 ? parsed : [guardada]
+        );
+      } catch {
+        setListaGuardada([guardada]);
+      }
     } else {
       setYaRespondio(false);
       setRespuestaGuardada("");
+      setListaGuardada([]);
       setRespuestaTexto("");
       setSeleccionadas([]);
       setComentarioTexto("");
@@ -210,16 +250,17 @@ function ContenidoEstudiante() {
     }
 
     const rondaId = sala?.pregunta?.reseteadaEn ?? 0;
-    const resumenVisible = tieneLista
-      ? listaMultiple.join(", ")
-      : valorAEnviar.trim();
+    const listaFinal = tieneLista
+      ? listaMultiple.map((v) => v.trim()).filter(Boolean)
+      : [valorAEnviar.trim()];
+    const resumenVisible = listaFinal.join(", ");
 
     setEnviando(true);
     const actualizada = await enviarRespuesta(
       salaActiva,
-      tieneLista ? listaMultiple[0] : valorAEnviar,
+      listaFinal[0],
       "Estudiante",
-      tieneLista ? listaMultiple : undefined,
+      tieneLista ? listaFinal : undefined,
       comentarioTexto
     );
     setEnviando(false);
@@ -227,17 +268,27 @@ function ContenidoEstudiante() {
     if (actualizada) {
       const clave = `trixy_resp_${salaActiva}_${preguntaId}_${rondaId}`;
       localStorage.setItem(clave, resumenVisible);
+      localStorage.setItem(`${clave}_lista`, JSON.stringify(listaFinal));
       setSala(actualizada);
       setRespuestaTexto("");
       setSeleccionadas([]);
       setComentarioTexto("");
       setRespuestaGuardada(resumenVisible);
+      setListaGuardada(listaFinal);
       setYaRespondio(true);
     }
   };
 
   const permiteComentarios = Boolean(sala?.pregunta?.config?.permitirComentarios);
   const permiteMultiples = Boolean(sala?.pregunta?.config?.respuestasMultiples);
+
+  const resultadoAcierto = useMemo(() => {
+    if (!yaRespondio || !sala?.pregunta) return null;
+    return evaluarAcierto(
+      listaGuardada.length > 0 ? listaGuardada : [respuestaGuardada],
+      sala.pregunta.opcionesCorrectas
+    );
+  }, [yaRespondio, sala?.pregunta, listaGuardada, respuestaGuardada]);
 
   return (
     <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
@@ -401,25 +452,72 @@ function ContenidoEstudiante() {
               </h2>
 
               {yaRespondio ? (
-                <div className="rounded-xl bg-[#14284b]/5 border border-[#14284b]/15 p-5 space-y-2 text-center">
-                  <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto font-bold text-lg">
-                    ✓
-                  </div>
-                  <p className="text-base font-extrabold text-[#14284b]">
-                    Respuesta registrada
-                  </p>
-                  {respuestaGuardada && (
-                    <p className="text-xs text-slate-600">
-                      Tu aporte:{" "}
-                      <span className="font-bold text-[#7a1c2e]">
-                        “{respuestaGuardada}”
-                      </span>
+                resultadoAcierto === true ? (
+                  <div className="rounded-xl bg-emerald-50 border-2 border-emerald-500 p-5 space-y-2 text-center">
+                    <div className="w-11 h-11 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto font-black text-xl shadow-xs">
+                      ✓
+                    </div>
+                    <p className="text-base font-extrabold text-emerald-800">
+                      ¡Respuesta correcta!
                     </p>
-                  )}
-                  <p className="text-xs text-slate-500 pt-1">
-                    Espera a que el docente proyecte los resultados o pase a la siguiente pregunta.
-                  </p>
-                </div>
+                    {respuestaGuardada && (
+                      <p className="text-xs text-emerald-900">
+                        Elegiste:{" "}
+                        <span className="font-bold">“{respuestaGuardada}”</span>
+                      </p>
+                    )}
+                    <p className="text-xs text-emerald-700/90 pt-1">
+                      Espera a que el docente proyecte los resultados o pase a la siguiente pregunta.
+                    </p>
+                  </div>
+                ) : resultadoAcierto === false ? (
+                  <div className="rounded-xl bg-rose-50 border-2 border-rose-500 p-5 space-y-2 text-center">
+                    <div className="w-11 h-11 rounded-full bg-rose-600 text-white flex items-center justify-center mx-auto font-black text-xl shadow-xs">
+                      ×
+                    </div>
+                    <p className="text-base font-extrabold text-rose-800">
+                      Respuesta incorrecta
+                    </p>
+                    {respuestaGuardada && (
+                      <p className="text-xs text-rose-900">
+                        Elegiste:{" "}
+                        <span className="font-bold">“{respuestaGuardada}”</span>
+                      </p>
+                    )}
+                    {sala.pregunta.opcionesCorrectas &&
+                      sala.pregunta.opcionesCorrectas.length > 0 && (
+                        <p className="text-xs font-semibold text-emerald-800 bg-white/90 border border-emerald-200 rounded-lg px-3 py-1.5 inline-block">
+                          Correcta:{" "}
+                          <span className="font-extrabold">
+                            {sala.pregunta.opcionesCorrectas.join(", ")}
+                          </span>
+                        </p>
+                      )}
+                    <p className="text-xs text-rose-700/90 pt-1">
+                      Espera a que el docente continúe con la clase.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-[#14284b]/5 border border-[#14284b]/15 p-5 space-y-2 text-center">
+                    <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto font-bold text-lg">
+                      ✓
+                    </div>
+                    <p className="text-base font-extrabold text-[#14284b]">
+                      Respuesta registrada
+                    </p>
+                    {respuestaGuardada && (
+                      <p className="text-xs text-slate-600">
+                        Tu aporte:{" "}
+                        <span className="font-bold text-[#7a1c2e]">
+                          “{respuestaGuardada}”
+                        </span>
+                      </p>
+                    )}
+                    <p className="text-xs text-slate-500 pt-1">
+                      Espera a que el docente proyecte los resultados o pase a la siguiente pregunta.
+                    </p>
+                  </div>
+                )
               ) : !sala.pregunta.abierta ? (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center">
                   <p className="text-sm font-semibold text-slate-600">
