@@ -18,6 +18,7 @@ export type Respuesta = {
   nombre: string;
   valor: string;
   ts: number;
+  slideId?: string;
 };
 
 export type SlidePregunta = {
@@ -84,7 +85,12 @@ function extraerSlidesYActiva(
         enunciado: String(s.enunciado ?? ""),
         opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
         abierta: s.abierta !== false,
-        respuestas: Array.isArray(s.respuestas) ? (s.respuestas as Respuesta[]) : [],
+        respuestas: Array.isArray(s.respuestas)
+          ? (s.respuestas as Respuesta[]).map((r) => ({
+              ...r,
+              slideId: r.slideId ?? String(s.id ?? ""),
+            }))
+          : [],
         reseteadaEn: typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
       }))
     : [];
@@ -93,16 +99,17 @@ function extraerSlidesYActiva(
     typeof rawPregunta?._slideIndex === "number" ? rawPregunta._slideIndex : -1;
 
   if (slides.length === 0 && rawPregunta && rawPregunta.enunciado) {
+    const idUnico = String(rawPregunta.id ?? `${Date.now()}`);
     slides = [
       {
-        id: String(rawPregunta.id ?? `${Date.now()}`),
+        id: idUnico,
         tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
         enunciado: String(rawPregunta.enunciado ?? ""),
         opciones: Array.isArray(rawPregunta.opciones)
           ? (rawPregunta.opciones as string[])
           : [],
         abierta: Boolean(rawPregunta.abierta),
-        respuestas: respuestasEnTabla,
+        respuestas: respuestasEnTabla.map((r) => ({ ...r, slideId: idUnico })),
         reseteadaEn:
           typeof rawPregunta.reseteadaEn === "number"
             ? rawPregunta.reseteadaEn
@@ -178,7 +185,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     .eq("sala_codigo", codigoLimpio)
     .order("creada_en", { ascending: true });
 
-  const respuestas: Respuesta[] = (filasResp ?? []).map(
+  const respuestasTabla: Respuesta[] = (filasResp ?? []).map(
     (r: Record<string, unknown>) => ({
       id: String(r.id),
       nombre: String(r.nombre ?? "Estudiante"),
@@ -191,15 +198,10 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     (filaSala.pregunta as Record<string, unknown> | null) ?? null;
 
   const { preguntaActual, slides, slideIndex, historialPreguntas } =
-    extraerSlidesYActiva(rawPregunta, respuestas);
+    extraerSlidesYActiva(rawPregunta, respuestasTabla);
 
   const activaSlide = slides[slideIndex];
-  const respuestasSlide =
-    activaSlide &&
-    Array.isArray(activaSlide.respuestas) &&
-    activaSlide.respuestas.length > 0
-      ? activaSlide.respuestas
-      : respuestas;
+  const respuestasActivas = activaSlide ? activaSlide.respuestas ?? [] : [];
 
   return {
     codigo: String(filaSala.codigo),
@@ -209,7 +211,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
       ? new Date(String(filaSala.creada_en)).getTime()
       : Date.now(),
     pregunta: preguntaActual,
-    respuestas: respuestasSlide,
+    respuestas: respuestasActivas,
     historialPreguntas,
     slides,
     slideIndex,
@@ -566,14 +568,50 @@ export async function enviarRespuesta(
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual?.pregunta || !actual.pregunta.abierta) return actual;
 
-  const { error } = await supabase.from("respuestas").insert({
-    sala_codigo: codigoLimpio,
+  const slideActiva = actual.slides[actual.slideIndex];
+  const slideIdActual = slideActiva?.id ?? actual.pregunta.id;
+
+  const nuevaRespuesta: Respuesta = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     nombre: nombre.trim() || "Estudiante",
+    valor: limpia,
+    ts: Date.now(),
+    slideId: slideIdActual,
+  };
+
+  await supabase.from("respuestas").insert({
+    sala_codigo: codigoLimpio,
+    nombre: nuevaRespuesta.nombre,
     valor: limpia,
   });
 
+  const respuestasDelSlide = [...(slideActiva?.respuestas ?? actual.respuestas), nuevaRespuesta];
+
+  const slidesActualizados = actual.slides.map((s, idx) =>
+    idx === actual.slideIndex
+      ? { ...s, respuestas: respuestasDelSlide }
+      : s
+  );
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        actual.pregunta,
+        slidesActualizados,
+        actual.slideIndex,
+        actual.historialPreguntas
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
   if (error) return null;
-  return armarSalaCompleta(codigoLimpio);
+
+  return {
+    ...actual,
+    respuestas: respuestasDelSlide,
+    slides: slidesActualizados,
+  };
 }
 
 export function suscribirSala(
