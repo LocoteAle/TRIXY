@@ -378,6 +378,23 @@ export default function DocentePage() {
     [sala, modoPresentacion]
   );
 
+  const proyectarSlideEnPantallaCompleta = useCallback(
+    (nuevoIndice: number) => {
+      if (!sala || nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
+      setAvisoSala("");
+      setMostrarQrModal(false);
+      setSlideVista(nuevoIndice);
+      setModoPresentacion(true);
+      cambiarSlideInstantaneo(nuevoIndice);
+
+      if (typeof document !== "undefined" && !document.fullscreenElement) {
+        const target = presentacionRef.current ?? document.documentElement;
+        void target.requestFullscreen?.().catch(() => {});
+      }
+    },
+    [sala, cambiarSlideInstantaneo]
+  );
+
   const totalSlides = sala?.slides.length ?? 0;
   const indiceActual = sala ? (modoPresentacion ? slideVista : sala.slideIndex) : -1;
 
@@ -1138,7 +1155,7 @@ export default function DocentePage() {
                   Guion de la clase ({totalSlides})
                 </h2>
                 <span className="text-[11px] text-slate-400">
-                  Clic en Proyectar para previsualizar
+                  Clic en Proyectar para ir a pantalla completa
                 </span>
               </div>
 
@@ -1181,15 +1198,10 @@ export default function DocentePage() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            disabled={activo}
-                            onClick={() => cambiarSlideInstantaneo(idx)}
-                            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                              activo
-                                ? "bg-[#7a1c2e]/15 text-[#7a1c2e] cursor-default"
-                                : "border border-slate-300 text-[#14284b] hover:bg-slate-100"
-                            }`}
+                            onClick={() => proyectarSlideEnPantallaCompleta(idx)}
+                            className="px-3 py-1 rounded-lg text-xs font-bold border border-slate-300 text-[#14284b] hover:bg-[#14284b] hover:text-white hover:border-[#14284b] transition"
                           >
-                            {activo ? "Activo" : "Proyectar"}
+                            Proyectar
                           </button>
                           <button
                             type="button"
