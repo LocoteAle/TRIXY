@@ -10,6 +10,7 @@ import {
   crearSala,
   eliminarSala,
   eliminarSlide,
+  establecerEstadoQrSala,
   leerSala,
   listarSalasDocente,
   resetearRespuestas,
@@ -108,6 +109,7 @@ export default function DocentePage() {
             ? {
                 ...prev,
                 respuestas: salaActualizada.respuestas,
+                participantesConectados: salaActualizada.participantesConectados,
                 slides: prev.slides.map((s, idx) =>
                   idx === prev.slideIndex
                     ? { ...s, respuestas: salaActualizada.respuestas }
@@ -128,12 +130,20 @@ export default function DocentePage() {
     setMostrarQrModal(false);
     setModoPresentacion(true);
     setSlideVista(-1);
+    bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+
+    if (sala?.codigo) {
+      setSala((prev) => (prev ? { ...prev, esperandoQr: true } : prev));
+      void establecerEstadoQrSala(sala.codigo, true).then((actualizada) => {
+        if (actualizada) setSala(actualizada);
+      });
+    }
 
     if (typeof document !== "undefined" && !document.fullscreenElement) {
       const target = presentacionRef.current ?? document.documentElement;
       void target.requestFullscreen?.().catch(() => {});
     }
-  }, []);
+  }, [sala?.codigo]);
 
   const salirPresentacion = useCallback(() => {
     setAvisoSala("");
@@ -271,10 +281,12 @@ export default function DocentePage() {
     try {
       const completa = await leerSala(codigo);
       if (completa) {
+        bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+        const conQr = await establecerEstadoQrSala(codigo, true);
         setMostrarQrModal(false);
         setSlideVista(-1);
         setModoPresentacion(true);
-        setSala(completa);
+        setSala(conQr ?? { ...completa, esperandoQr: true });
       }
     } finally {
       setAbriendoCodigo(null);
@@ -338,7 +350,12 @@ export default function DocentePage() {
       setAvisoSala("");
 
       if (modoPresentacion && nuevoIndice < 0) {
+        bloqueoRealtimeHastaRef.current = Date.now() + 1800;
         setSlideVista(-1);
+        setSala((prev) => (prev ? { ...prev, esperandoQr: true } : prev));
+        void establecerEstadoQrSala(sala.codigo, true).then((actualizada) => {
+          if (actualizada) setSala(actualizada);
+        });
         return;
       }
 
@@ -357,6 +374,7 @@ export default function DocentePage() {
           ...prev,
           slideIndex: nuevoIndice,
           slides: slidesConRespaldo,
+          esperandoQr: false,
           pregunta: {
             id: slideDestino.id,
             tipo: slideDestino.tipo,
@@ -410,7 +428,7 @@ export default function DocentePage() {
     if (!sala) return;
     if (modoPresentacion) {
       if (indiceActual === 0) {
-        setSlideVista(-1);
+        cambiarSlideInstantaneo(-1);
         return;
       }
       if (indiceActual > 0) {
@@ -517,6 +535,7 @@ export default function DocentePage() {
         ? {
             ...prev,
             respuestas: [],
+            esperandoQr: false,
             pregunta: prev.pregunta
               ? { ...prev.pregunta, abierta: true, reseteadaEn: marcaReseteo }
               : null,
@@ -1028,6 +1047,14 @@ export default function DocentePage() {
                   </div>
                 </div>
               )}
+
+              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#14284b]/10 text-[#14284b] text-xs sm:text-sm font-extrabold">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                {sala.participantesConectados}{" "}
+                {sala.participantesConectados === 1
+                  ? "estudiante conectado"
+                  : "estudiantes conectados"}
+              </div>
 
               <p className="text-xs sm:text-sm text-slate-500">
                 {totalSlides > 0
