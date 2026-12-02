@@ -20,6 +20,19 @@ import {
   type TipoPregunta,
 } from "@/lib/sala";
 
+type BorradorEleccion = {
+  id: string;
+  texto: string;
+  correcta: boolean;
+};
+
+function crearEleccionesIniciales(): BorradorEleccion[] {
+  return [
+    { id: "el-1", texto: "", correcta: true },
+    { id: "el-2", texto: "", correcta: false },
+  ];
+}
+
 export default function DocentePage() {
   // Autenticación
   const [usuario, setUsuario] = useState<User | null>(null);
@@ -46,7 +59,10 @@ export default function DocentePage() {
   const [slideVista, setSlideVista] = useState<number>(-1);
   const [tipo, setTipo] = useState<TipoPregunta>("nube");
   const [enunciado, setEnunciado] = useState("");
-  const [opcionesTexto, setOpcionesTexto] = useState("Opción A\nOpción B\nOpción C");
+  const [elecciones, setElecciones] = useState<BorradorEleccion[]>(
+    crearEleccionesIniciales
+  );
+  const [revelarTest, setRevelarTest] = useState(false);
   const [guardandoSlide, setGuardandoSlide] = useState(false);
   const [reseteando, setReseteando] = useState(false);
   const [avisoSala, setAvisoSala] = useState("");
@@ -124,6 +140,10 @@ export default function DocentePage() {
     });
     return () => desuscribir();
   }, [sala?.codigo]);
+
+  useEffect(() => {
+    setRevelarTest(false);
+  }, [sala?.pregunta?.id, sala?.slideIndex]);
 
   const activarPresentacion = useCallback(() => {
     setAvisoSala("");
@@ -306,19 +326,63 @@ export default function DocentePage() {
     )}`;
   }, [enlaceEstudiante]);
 
+  const agregarFilaEleccion = () => {
+    setElecciones((prev) => [
+      ...prev,
+      {
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        texto: "",
+        correcta: false,
+      },
+    ]);
+  };
+
+  const actualizarTextoEleccion = (id: string, texto: string) => {
+    setElecciones((prev) =>
+      prev.map((el) => (el.id === id ? { ...el, texto } : el))
+    );
+  };
+
+  const alternarCorrectaEleccion = (id: string) => {
+    setElecciones((prev) =>
+      prev.map((el) => (el.id === id ? { ...el, correcta: !el.correcta } : el))
+    );
+  };
+
+  const quitarFilaEleccion = (id: string) => {
+    setElecciones((prev) => {
+      if (prev.length <= 2) return prev;
+      const filtradas = prev.filter((el) => el.id !== id);
+      return filtradas;
+    });
+  };
+
   const handleAgregarSlide = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sala || !enunciado.trim()) return;
 
-    const opciones =
-      tipo === "opcion"
-        ? opcionesTexto
-            .split(/\r?\n|,/)
-            .map((op) => op.trim())
-            .filter(Boolean)
+    const esCerrada = tipo === "opcion" || tipo === "test";
+    const eleccionesValidas = esCerrada
+      ? elecciones.filter((el) => el.texto.trim().length > 0)
+      : [];
+
+    if (esCerrada && eleccionesValidas.length < 2) {
+      setAvisoSala("Escribe al menos 2 opciones de respuesta.");
+      return;
+    }
+
+    const opcionesLimpias = eleccionesValidas.map((el) => el.texto.trim());
+    const correctasLimpias =
+      tipo === "test"
+        ? eleccionesValidas
+            .filter((el) => el.correcta)
+            .map((el) => el.texto.trim())
         : [];
 
-    if (tipo === "opcion" && opciones.length < 2) return;
+    if (tipo === "test" && correctasLimpias.length === 0) {
+      setAvisoSala("Marca al menos una opción correcta para la pregunta Tipo test.");
+      return;
+    }
 
     setAvisoSala("");
     setGuardandoSlide(true);
@@ -327,12 +391,14 @@ export default function DocentePage() {
         sala.codigo,
         tipo,
         enunciado,
-        opciones
+        opcionesLimpias,
+        correctasLimpias
       );
       if (actualizada) {
         setSala(actualizada);
         setSlideVista(actualizada.slideIndex >= 0 ? actualizada.slideIndex : 0);
         setEnunciado("");
+        setElecciones(crearEleccionesIniciales());
         setHistorial((prev) =>
           prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
         );
@@ -380,6 +446,7 @@ export default function DocentePage() {
             tipo: slideDestino.tipo,
             enunciado: slideDestino.enunciado,
             opciones: slideDestino.opciones,
+            opcionesCorrectas: slideDestino.opcionesCorrectas ?? [],
             abierta: slideDestino.abierta,
             reseteadaEn: slideDestino.reseteadaEn,
           },
@@ -515,7 +582,12 @@ export default function DocentePage() {
   const handleCerrar = async () => {
     if (!sala) return;
     const actualizada = await cerrarPregunta(sala.codigo);
-    if (actualizada) setSala(actualizada);
+    if (actualizada) {
+      setSala(actualizada);
+      if (actualizada.pregunta?.tipo === "test") {
+        setRevelarTest(true);
+      }
+    }
   };
 
   const handleResetearRespuestas = async () => {
@@ -527,6 +599,7 @@ export default function DocentePage() {
 
     setAvisoSala("");
     setReseteando(true);
+    setRevelarTest(false);
     bloqueoRealtimeHastaRef.current = Date.now() + 1800;
 
     const marcaReseteo = Date.now();
@@ -572,10 +645,14 @@ export default function DocentePage() {
   }, [sala]);
 
   const conteoOpciones = useMemo(() => {
-    if (!sala?.pregunta || sala.pregunta.tipo !== "opcion") return [];
+    if (!sala?.pregunta || sala.pregunta.tipo === "nube") return [];
+    const correctasSet = new Set(
+      (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+    );
     const base = sala.pregunta.opciones.map((op) => ({
       opcion: op,
       votos: 0,
+      esCorrecta: correctasSet.has(op.trim().toLowerCase()),
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
@@ -586,6 +663,19 @@ export default function DocentePage() {
       }
     }
     return base;
+  }, [sala]);
+
+  const resumenTest = useMemo(() => {
+    if (!sala?.pregunta || sala.pregunta.tipo !== "test") return null;
+    const correctasSet = new Set(
+      (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+    );
+    const total = sala.respuestas.length;
+    const aciertos = sala.respuestas.filter((r) =>
+      correctasSet.has(r.valor.trim().toLowerCase())
+    ).length;
+    const pctAciertos = total > 0 ? Math.round((aciertos / total) * 100) : 0;
+    return { total, aciertos, pctAciertos };
   }, [sala]);
 
   if (verificandoAuth) {
@@ -860,6 +950,8 @@ export default function DocentePage() {
   const tieneAnterior = modoPresentacion ? indiceActual >= 0 : indiceActual > 0;
   const tieneSiguiente = indiceActual < totalSlides - 1 && totalSlides > 0;
   const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
+  const mostrarSolucionTest =
+    sala.pregunta?.tipo === "test" && (revelarTest || !sala.pregunta.abierta);
 
   return (
     <main
@@ -982,6 +1074,15 @@ export default function DocentePage() {
                   {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                 </span>
               )}
+              {!esDiapositivaQr && sala.pregunta?.tipo === "test" && (
+                <button
+                  type="button"
+                  onClick={() => setRevelarTest((v) => !v)}
+                  className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
+                >
+                  {mostrarSolucionTest ? "Ocultar respuesta" : "Revelar respuesta"}
+                </button>
+              )}
               {!esDiapositivaQr && sala.pregunta && sala.respuestas.length > 0 && (
                 <button
                   type="button"
@@ -1075,15 +1176,24 @@ export default function DocentePage() {
             </div>
           ) : (
             <div className="flex-1 flex flex-col justify-between gap-6">
-              <h2
-                className={
-                  modoPresentacion
-                    ? "text-2xl sm:text-3xl font-extrabold text-[#14284b] leading-snug"
-                    : "text-xl sm:text-2xl font-extrabold text-[#14284b] leading-snug"
-                }
-              >
-                {sala.pregunta.enunciado}
-              </h2>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <h2
+                  className={
+                    modoPresentacion
+                      ? "text-2xl sm:text-3xl font-extrabold text-[#14284b] leading-snug"
+                      : "text-xl sm:text-2xl font-extrabold text-[#14284b] leading-snug"
+                  }
+                >
+                  {sala.pregunta.enunciado}
+                </h2>
+
+                {resumenTest && mostrarSolucionTest && (
+                  <span className="px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
+                    {resumenTest.pctAciertos}% de aciertos ({resumenTest.aciertos}/
+                    {resumenTest.total})
+                  </span>
+                )}
+              </div>
 
               {sala.pregunta.tipo === "nube" ? (
                 conteoPalabras.length === 0 ? (
@@ -1127,19 +1237,28 @@ export default function DocentePage() {
                       totalVotosOpciones > 0
                         ? Math.round((item.votos / totalVotosOpciones) * 100)
                         : 0;
+                    const destacarCorrecta =
+                      sala.pregunta?.tipo === "test" &&
+                      mostrarSolucionTest &&
+                      item.esCorrecta;
+
                     return (
                       <div
                         key={item.opcion}
-                        className={
-                          modoPresentacion
-                            ? "rounded-2xl border border-slate-200 bg-slate-50/60 px-5 py-4 space-y-2"
-                            : "rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-2"
-                        }
+                        className={`rounded-2xl border transition space-y-2 ${
+                          destacarCorrecta
+                            ? "border-emerald-500 bg-emerald-50/70"
+                            : "border-slate-200 bg-slate-50/60"
+                        } ${modoPresentacion ? "px-5 py-4" : "p-4"}`}
                       >
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-8 h-8 rounded-full bg-[#14284b] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                              {idx + 1}
+                            <span
+                              className={`w-8 h-8 rounded-full text-white text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                                destacarCorrecta ? "bg-emerald-600" : "bg-[#14284b]"
+                              }`}
+                            >
+                              {destacarCorrecta ? "✓" : idx + 1}
                             </span>
                             <span
                               className={
@@ -1150,6 +1269,11 @@ export default function DocentePage() {
                             >
                               {item.opcion}
                             </span>
+                            {destacarCorrecta && (
+                              <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
+                                Correcta
+                              </span>
+                            )}
                           </div>
                           <span className="text-sm sm:text-base font-extrabold text-[#14284b] shrink-0">
                             {pct}%{" "}
@@ -1161,7 +1285,9 @@ export default function DocentePage() {
                         <div className="w-full h-3.5 bg-white rounded-full overflow-hidden border border-slate-200/70">
                           <div
                             style={{ width: `${pct}%` }}
-                            className="h-full bg-[#7a1c2e] transition-all duration-300"
+                            className={`h-full transition-all duration-300 ${
+                              destacarCorrecta ? "bg-emerald-600" : "bg-[#7a1c2e]"
+                            }`}
                           />
                         </div>
                       </div>
@@ -1176,7 +1302,7 @@ export default function DocentePage() {
         {/* ZONA DE EDICIÓN / CREACIÓN DE SLIDES (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
         {!modoPresentacion && (
           <section className="grid lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
               <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Guion de la clase ({totalSlides})
@@ -1194,6 +1320,12 @@ export default function DocentePage() {
                 <div className="divide-y divide-slate-100">
                   {sala.slides.map((item, idx) => {
                     const activo = idx === sala.slideIndex;
+                    const etiquetaTipo =
+                      item.tipo === "nube"
+                        ? "Nube de palabras"
+                        : item.tipo === "test"
+                        ? "Tipo test"
+                        : "Opción múltiple";
                     return (
                       <div
                         key={item.id}
@@ -1216,7 +1348,7 @@ export default function DocentePage() {
                               {item.enunciado}
                             </p>
                             <span className="text-[11px] text-slate-500">
-                              {item.tipo === "nube" ? "Nube de palabras" : "Opción múltiple"}
+                              {etiquetaTipo}
                               {activo ? " · En pantalla" : ""}
                             </span>
                           </div>
@@ -1249,33 +1381,33 @@ export default function DocentePage() {
 
             <form
               onSubmit={handleAgregarSlide}
-              className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit"
+              className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit"
             >
               <div>
                 <h2 className="text-base font-extrabold text-[#14284b]">
                   Nueva pregunta (slide)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Prepara las preguntas antes de iniciar la presentación en clase.
+                  Elige el formato y prepara tus opciones antes de iniciar la clase.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setTipo("nube")}
-                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                    tipo === "nube"
+                  onClick={() => setTipo("test")}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
+                    tipo === "test"
                       ? "bg-[#14284b] text-white border-[#14284b]"
                       : "bg-white text-slate-700 border-slate-300"
                   }`}
                 >
-                  Nube de palabras
+                  Tipo test
                 </button>
                 <button
                   type="button"
                   onClick={() => setTipo("opcion")}
-                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
                     tipo === "opcion"
                       ? "bg-[#14284b] text-white border-[#14284b]"
                       : "bg-white text-slate-700 border-slate-300"
@@ -1283,32 +1415,99 @@ export default function DocentePage() {
                 >
                   Opción múltiple
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setTipo("nube")}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
+                    tipo === "nube"
+                      ? "bg-[#14284b] text-white border-[#14284b]"
+                      : "bg-white text-slate-700 border-slate-300"
+                  }`}
+                >
+                  Nube de palabras
+                </button>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Enunciado de la pregunta
+                  Título de la pregunta
                 </label>
                 <input
                   type="text"
                   value={enunciado}
                   onChange={(e) => setEnunciado(e.target.value)}
-                  placeholder="Ej. ¿Qué tema repasamos hoy?"
+                  placeholder="Ej. ¿Cuál es el mecanismo principal...?"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
                 />
               </div>
 
-              {tipo === "opcion" && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Opciones (una por línea)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={opcionesTexto}
-                    onChange={(e) => setOpcionesTexto(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
-                  />
+              {(tipo === "opcion" || tipo === "test") && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Respuestas
+                    </label>
+                    {tipo === "test" && (
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        Marca ✓ en la respuesta correcta
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {elecciones.map((el, idx) => (
+                      <div key={el.id} className="flex items-center gap-2">
+                        <div className="flex-1 flex items-center rounded-xl border border-slate-300 bg-slate-50/60 focus-within:bg-white focus-within:border-[#7a1c2e] px-3 py-1.5 gap-2">
+                          <span className="text-[11px] font-extrabold text-slate-400 shrink-0">
+                            Elección {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={el.texto}
+                            onChange={(e) =>
+                              actualizarTextoEleccion(el.id, e.target.value)
+                            }
+                            placeholder={`Escribe la elección ${idx + 1}...`}
+                            className="flex-1 bg-transparent text-sm text-[#14284b] focus:outline-none min-w-0"
+                          />
+                        </div>
+
+                        {tipo === "test" && (
+                          <button
+                            type="button"
+                            onClick={() => alternarCorrectaEleccion(el.id)}
+                            title="Marcar como respuesta correcta"
+                            className={`px-2.5 py-2 rounded-xl text-xs font-extrabold border transition shrink-0 ${
+                              el.correcta
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-white text-slate-500 border-slate-300 hover:border-emerald-500"
+                            }`}
+                          >
+                            ✓
+                          </button>
+                        )}
+
+                        {elecciones.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => quitarFilaEleccion(el.id)}
+                            title="Quitar elección"
+                            className="px-2 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={agregarFilaEleccion}
+                    className="w-full py-2 px-3 rounded-xl border border-dashed border-slate-300 hover:border-[#14284b] text-xs font-bold text-[#14284b] bg-slate-50/50 hover:bg-slate-100/70 transition"
+                  >
+                    + Nueva elección
+                  </button>
                 </div>
               )}
 
