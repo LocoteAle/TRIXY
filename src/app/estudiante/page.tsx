@@ -35,7 +35,8 @@ function ContenidoEstudiante() {
     setCargando(true);
     setErrorSala("");
 
-    const cargar = async () => {
+    const cargar = async (mostrarCarga = false) => {
+      if (mostrarCarga && !cancelado) setCargando(true);
       const datos = await leerSala(salaActiva);
       if (cancelado) return;
       if (!datos) {
@@ -43,11 +44,12 @@ function ContenidoEstudiante() {
         setErrorSala(`No se encontró la sala "${salaActiva}".`);
       } else {
         setSala(datos);
+        setErrorSala("");
       }
       setCargando(false);
     };
 
-    void cargar();
+    void cargar(true);
 
     const desuscribir = suscribirSala(salaActiva, (actualizada) => {
       if (!cancelado && actualizada) {
@@ -56,13 +58,19 @@ function ContenidoEstudiante() {
       }
     });
 
+    // Sincronización ligera de respaldo cada 1.5s para que cambios/reseteos lleguen sin demora
+    const intervalo = window.setInterval(() => {
+      void cargar(false);
+    }, 1500);
+
     return () => {
       cancelado = true;
+      window.clearInterval(intervalo);
       desuscribir();
     };
   }, [salaActiva]);
 
-  // Verifica en el navegador si el estudiante ya respondió ESTA pregunta específica
+  // Verifica si el estudiante ya respondió ESTA pregunta en ESTA ronda (reseteada o no)
   useEffect(() => {
     const preguntaId = sala?.pregunta?.id;
     if (!salaActiva || !preguntaId) {
@@ -71,8 +79,29 @@ function ContenidoEstudiante() {
       return;
     }
 
-    const clave = `trixy_resp_${salaActiva}_${preguntaId}`;
-    const guardada = localStorage.getItem(clave);
+    const rondaId = sala?.pregunta?.reseteadaEn ?? 0;
+    const claveActual = `trixy_resp_${salaActiva}_${preguntaId}_${rondaId}`;
+    const claveLegada = `trixy_resp_${salaActiva}_${preguntaId}`;
+
+    // Si la pregunta fue reseteada (rondaId > 0), limpiamos cualquier respuesta previa de esa pregunta
+    if (rondaId > 0) {
+      localStorage.removeItem(claveLegada);
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (
+          k &&
+          k.startsWith(`trixy_resp_${salaActiva}_${preguntaId}_`) &&
+          k !== claveActual
+        ) {
+          localStorage.removeItem(k);
+        }
+      }
+    }
+
+    const guardada =
+      localStorage.getItem(claveActual) ??
+      (rondaId === 0 ? localStorage.getItem(claveLegada) : null);
+
     if (guardada !== null) {
       setYaRespondio(true);
       setRespuestaGuardada(guardada);
@@ -81,7 +110,7 @@ function ContenidoEstudiante() {
       setRespuestaGuardada("");
       setRespuestaTexto("");
     }
-  }, [salaActiva, sala?.pregunta?.id]);
+  }, [salaActiva, sala?.pregunta?.id, sala?.pregunta?.reseteadaEn]);
 
   const handleUnirse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,12 +148,13 @@ function ContenidoEstudiante() {
       return;
     }
 
+    const rondaId = sala?.pregunta?.reseteadaEn ?? 0;
     setEnviando(true);
     const actualizada = await enviarRespuesta(salaActiva, valorAEnviar);
     setEnviando(false);
 
     if (actualizada) {
-      const clave = `trixy_resp_${salaActiva}_${preguntaId}`;
+      const clave = `trixy_resp_${salaActiva}_${preguntaId}_${rondaId}`;
       localStorage.setItem(clave, valorAEnviar.trim());
       setSala(actualizada);
       setRespuestaTexto("");
