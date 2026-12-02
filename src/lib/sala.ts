@@ -79,20 +79,26 @@ function extraerSlidesYActiva(
     : [];
 
   let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
-    ? (rawPregunta._slides as SlidePregunta[]).map((s) => ({
-        id: String(s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
-        tipo: (s.tipo as TipoPregunta) ?? "nube",
-        enunciado: String(s.enunciado ?? ""),
-        opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
-        abierta: s.abierta !== false,
-        respuestas: Array.isArray(s.respuestas)
-          ? (s.respuestas as Respuesta[]).map((r) => ({
-              ...r,
-              slideId: r.slideId ?? String(s.id ?? ""),
-            }))
-          : [],
-        reseteadaEn: typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
-      }))
+    ? (rawPregunta._slides as SlidePregunta[]).map((s) => {
+        const sId = String(
+          s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        );
+        return {
+          id: sId,
+          tipo: (s.tipo as TipoPregunta) ?? "nube",
+          enunciado: String(s.enunciado ?? ""),
+          opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
+          abierta: s.abierta !== false,
+          respuestas: Array.isArray(s.respuestas)
+            ? (s.respuestas as Respuesta[]).map((r) => ({
+                ...r,
+                slideId: r.slideId ?? sId,
+              }))
+            : [],
+          reseteadaEn:
+            typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
+        };
+      })
     : [];
 
   let slideIndex =
@@ -585,12 +591,13 @@ export async function enviarRespuesta(
     valor: limpia,
   });
 
-  const respuestasDelSlide = [...(slideActiva?.respuestas ?? actual.respuestas), nuevaRespuesta];
+  const respuestasDelSlide = [
+    ...(slideActiva?.respuestas ?? actual.respuestas),
+    nuevaRespuesta,
+  ];
 
   const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, respuestas: respuestasDelSlide }
-      : s
+    idx === actual.slideIndex ? { ...s, respuestas: respuestasDelSlide } : s
   );
 
   const { error } = await supabase
