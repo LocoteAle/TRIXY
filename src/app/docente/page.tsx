@@ -38,9 +38,9 @@ const PALETA_DONUT = [
   "#7c3aed",
 ];
 
-function crearEleccionesIniciales(): BorradorEleccion[] {
+function crearEleccionesIniciales(conCorrectaPorDefecto = false): BorradorEleccion[] {
   return [
-    { id: "el-1", texto: "", correcta: true },
+    { id: "el-1", texto: "", correcta: conCorrectaPorDefecto },
     { id: "el-2", texto: "", correcta: false },
   ];
 }
@@ -68,10 +68,10 @@ export default function DocentePage() {
   const [sala, setSala] = useState<Sala | null>(null);
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
-  const [tipo, setTipo] = useState<TipoPregunta>("nube");
+  const [tipo, setTipo] = useState<TipoPregunta>("opcion");
   const [enunciado, setEnunciado] = useState("");
-  const [elecciones, setElecciones] = useState<BorradorEleccion[]>(
-    crearEleccionesIniciales
+  const [elecciones, setElecciones] = useState<BorradorEleccion[]>(() =>
+    crearEleccionesIniciales(false)
   );
   const [configNueva, setConfigNueva] = useState<ConfigPregunta>(CONFIG_DEFECTO);
   const [revelarTest, setRevelarTest] = useState(false);
@@ -157,6 +157,12 @@ export default function DocentePage() {
 
   const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
     setTipo(nuevoTipo);
+    setElecciones((prev) =>
+      prev.map((el, idx) => ({
+        ...el,
+        correcta: nuevoTipo === "test" ? idx === 0 : false,
+      }))
+    );
     setConfigNueva((prev) => ({
       ...prev,
       visualizacion: nuevoTipo === "nube" ? "nube" : "barras",
@@ -384,12 +390,11 @@ export default function DocentePage() {
     }
 
     const opcionesLimpias = eleccionesValidas.map((el) => el.texto.trim());
-    const correctasLimpias =
-      tipo === "test"
-        ? eleccionesValidas
-            .filter((el) => el.correcta)
-            .map((el) => el.texto.trim())
-        : [];
+    const correctasLimpias = esCerrada
+      ? eleccionesValidas
+          .filter((el) => el.correcta)
+          .map((el) => el.texto.trim())
+      : [];
 
     if (tipo === "test" && correctasLimpias.length === 0) {
       setAvisoSala("Marca al menos una opción correcta para la pregunta Tipo test.");
@@ -416,7 +421,7 @@ export default function DocentePage() {
         setSala(actualizada);
         setSlideVista(actualizada.slideIndex >= 0 ? actualizada.slideIndex : 0);
         setEnunciado("");
-        setElecciones(crearEleccionesIniciales());
+        setElecciones(crearEleccionesIniciales(tipo === "test"));
         setHistorial((prev) =>
           prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
         );
@@ -603,7 +608,7 @@ export default function DocentePage() {
     const actualizada = await cerrarPregunta(sala.codigo);
     if (actualizada) {
       setSala(actualizada);
-      if (actualizada.pregunta?.tipo === "test") {
+      if ((actualizada.pregunta?.opcionesCorrectas?.length ?? 0) > 0) {
         setRevelarTest(true);
       }
     }
@@ -690,8 +695,11 @@ export default function DocentePage() {
     return sala.respuestas.filter((r) => Boolean(r.comentario && r.comentario.trim()));
   }, [sala]);
 
+  const tieneClaveCorrecta =
+    (sala?.pregunta?.opcionesCorrectas?.length ?? 0) > 0;
+
   const resumenTest = useMemo(() => {
-    if (!sala?.pregunta || sala.pregunta.tipo !== "test") return null;
+    if (!sala?.pregunta || !tieneClaveCorrecta) return null;
     const correctasSet = new Set(
       (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
     );
@@ -701,7 +709,7 @@ export default function DocentePage() {
     ).length;
     const pctAciertos = total > 0 ? Math.round((aciertos / total) * 100) : 0;
     return { total, aciertos, pctAciertos };
-  }, [sala]);
+  }, [sala, tieneClaveCorrecta]);
 
   if (verificandoAuth) {
     return (
@@ -976,7 +984,7 @@ export default function DocentePage() {
   const tieneSiguiente = indiceActual < totalSlides - 1 && totalSlides > 0;
   const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
   const mostrarSolucionTest =
-    sala.pregunta?.tipo === "test" && (revelarTest || !sala.pregunta.abierta);
+    tieneClaveCorrecta && (revelarTest || !sala.pregunta?.abierta);
   const visualizacionActiva: TipoVisualizacion =
     sala.pregunta?.tipo === "nube"
       ? "nube"
@@ -1113,7 +1121,7 @@ export default function DocentePage() {
                   {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                 </span>
               )}
-              {!esDiapositivaQr && sala.pregunta?.tipo === "test" && (
+              {!esDiapositivaQr && tieneClaveCorrecta && (
                 <button
                   type="button"
                   onClick={() => setRevelarTest((v) => !v)}
@@ -1324,9 +1332,7 @@ export default function DocentePage() {
                                 r={radioDonut}
                                 fill="none"
                                 stroke={
-                                  sala.pregunta?.tipo === "test" &&
-                                  mostrarSolucionTest &&
-                                  item.esCorrecta
+                                  mostrarSolucionTest && item.esCorrecta
                                     ? "#059669"
                                     : item.color
                                 }
@@ -1355,9 +1361,7 @@ export default function DocentePage() {
                           ? Math.round((item.votos / totalVotosOpciones) * 100)
                           : 0;
                       const destacarCorrecta =
-                        sala.pregunta?.tipo === "test" &&
-                        mostrarSolucionTest &&
-                        item.esCorrecta;
+                        mostrarSolucionTest && item.esCorrecta;
                       const colorBadge = destacarCorrecta ? "#059669" : item.color;
 
                       return (
@@ -1402,9 +1406,7 @@ export default function DocentePage() {
                         ? Math.round((item.votos / totalVotosOpciones) * 100)
                         : 0;
                     const destacarCorrecta =
-                      sala.pregunta?.tipo === "test" &&
-                      mostrarSolucionTest &&
-                      item.esCorrecta;
+                      mostrarSolucionTest && item.esCorrecta;
 
                     return (
                       <div
@@ -1651,15 +1653,15 @@ export default function DocentePage() {
 
               {(tipo === "opcion" || tipo === "test") && (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="block text-xs font-bold text-slate-700">
                       Respuestas
                     </label>
-                    {tipo === "test" && (
-                      <span className="text-[11px] font-semibold text-emerald-700">
-                        Marca ✓ en correcta y × en incorrecta
-                      </span>
-                    )}
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      {tipo === "test"
+                        ? "Marca ✓ en correcta y × en incorrecta"
+                        : "Opcional: marca ✓ en la(s) correcta(s) para calificar"}
+                    </span>
                   </div>
 
                   <div className="space-y-2">
@@ -1680,50 +1682,48 @@ export default function DocentePage() {
                           />
                         </div>
 
-                        {tipo === "test" && (
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setElecciones((prev) =>
-                                  prev.map((item) =>
-                                    item.id === el.id
-                                      ? { ...item, correcta: true }
-                                      : item
-                                  )
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setElecciones((prev) =>
+                                prev.map((item) =>
+                                  item.id === el.id
+                                    ? { ...item, correcta: true }
+                                    : item
                                 )
-                              }
-                              title="Marcar como respuesta correcta"
-                              className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
-                                el.correcta
-                                  ? "bg-emerald-600 text-white border-emerald-600"
-                                  : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
-                              }`}
-                            >
-                              ✓
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setElecciones((prev) =>
-                                  prev.map((item) =>
-                                    item.id === el.id
-                                      ? { ...item, correcta: false }
-                                      : item
-                                  )
+                              )
+                            }
+                            title="Marcar como respuesta correcta"
+                            className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
+                              el.correcta
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                            }`}
+                          >
+                            ✓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setElecciones((prev) =>
+                                prev.map((item) =>
+                                  item.id === el.id
+                                    ? { ...item, correcta: false }
+                                    : item
                                 )
-                              }
-                              title="Marcar como respuesta incorrecta"
-                              className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
-                                !el.correcta
-                                  ? "bg-rose-600 text-white border-rose-600"
-                                  : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
-                              }`}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        )}
+                              )
+                            }
+                            title="Marcar como respuesta incorrecta"
+                            className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
+                              !el.correcta
+                                ? "bg-rose-600 text-white border-rose-600"
+                                : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
+                            }`}
+                          >
+                            ×
+                          </button>
+                        </div>
 
                         {elecciones.length > 2 && (
                           <button
