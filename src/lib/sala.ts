@@ -10,6 +10,7 @@ export type PreguntaActiva = {
   enunciado: string;
   opciones: string[];
   abierta: boolean;
+  reseteadaEn?: number;
 };
 
 export type Respuesta = {
@@ -26,6 +27,7 @@ export type SlidePregunta = {
   opciones: string[];
   abierta: boolean;
   respuestas: Respuesta[];
+  reseteadaEn?: number;
 };
 
 export type PreguntaHistorial = {
@@ -83,6 +85,7 @@ function extraerSlidesYActiva(
         opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
         abierta: s.abierta !== false,
         respuestas: Array.isArray(s.respuestas) ? (s.respuestas as Respuesta[]) : [],
+        reseteadaEn: typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
       }))
     : [];
 
@@ -100,6 +103,10 @@ function extraerSlidesYActiva(
           : [],
         abierta: Boolean(rawPregunta.abierta),
         respuestas: respuestasEnTabla,
+        reseteadaEn:
+          typeof rawPregunta.reseteadaEn === "number"
+            ? rawPregunta.reseteadaEn
+            : undefined,
       },
     ];
     slideIndex = 0;
@@ -110,6 +117,12 @@ function extraerSlidesYActiva(
       slideIndex = 0;
     }
     const activa = slides[slideIndex];
+    const rondaGlobal =
+      typeof rawPregunta?.reseteadaEn === "number"
+        ? rawPregunta.reseteadaEn
+        : undefined;
+    const rondaSlide = activa.reseteadaEn ?? rondaGlobal;
+
     return {
       preguntaActual: {
         id: activa.id,
@@ -117,6 +130,7 @@ function extraerSlidesYActiva(
         enunciado: activa.enunciado,
         opciones: activa.opciones,
         abierta: activa.abierta,
+        reseteadaEn: rondaSlide,
       },
       slides,
       slideIndex,
@@ -338,6 +352,7 @@ export async function agregarSlide(
     enunciado: activa.enunciado,
     opciones: activa.opciones,
     abierta: activa.abierta,
+    reseteadaEn: activa.reseteadaEn,
   };
 
   const { error } = await supabase
@@ -377,6 +392,7 @@ export async function seleccionarSlide(
     enunciado: destino.enunciado,
     opciones: destino.opciones,
     abierta: destino.abierta,
+    reseteadaEn: destino.reseteadaEn,
   };
 
   const { error } = await supabase
@@ -434,6 +450,7 @@ export async function eliminarSlide(
     enunciado: destino.enunciado,
     opciones: destino.opciones,
     abierta: destino.abierta,
+    reseteadaEn: destino.reseteadaEn,
   };
 
   const { error } = await supabase
@@ -502,15 +519,16 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual) return null;
 
+  const marcaReseteo = Date.now();
   await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
 
   const preguntaReabierta: PreguntaActiva | null = actual.pregunta
-    ? { ...actual.pregunta, abierta: true }
+    ? { ...actual.pregunta, abierta: true, reseteadaEn: marcaReseteo }
     : null;
 
   const slidesReseteados = actual.slides.map((s, idx) =>
     idx === actual.slideIndex
-      ? { ...s, abierta: true, respuestas: [] }
+      ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
       : s
   );
 
