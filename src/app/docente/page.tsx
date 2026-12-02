@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import {
   agregarSlide,
   cerrarPregunta,
+  CONFIG_DEFECTO,
   crearSala,
   eliminarSala,
   eliminarSlide,
@@ -16,8 +17,10 @@ import {
   resetearRespuestas,
   seleccionarSlide,
   suscribirSala,
+  type ConfigPregunta,
   type Sala,
   type TipoPregunta,
+  type TipoVisualizacion,
 } from "@/lib/sala";
 
 type BorradorEleccion = {
@@ -25,6 +28,15 @@ type BorradorEleccion = {
   texto: string;
   correcta: boolean;
 };
+
+const PALETA_DONUT = [
+  "#7a1c2e",
+  "#14284b",
+  "#2563eb",
+  "#0d9488",
+  "#d97706",
+  "#7c3aed",
+];
 
 function crearEleccionesIniciales(): BorradorEleccion[] {
   return [
@@ -53,7 +65,6 @@ export default function DocentePage() {
   const [abriendoCodigo, setAbriendoCodigo] = useState<string | null>(null);
 
   // Clase activa, presentación y slides
-  // slideVista = -1 significa "Diapositiva inicial de ingreso (QR en grande)"
   const [sala, setSala] = useState<Sala | null>(null);
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
@@ -62,6 +73,7 @@ export default function DocentePage() {
   const [elecciones, setElecciones] = useState<BorradorEleccion[]>(
     crearEleccionesIniciales
   );
+  const [configNueva, setConfigNueva] = useState<ConfigPregunta>(CONFIG_DEFECTO);
   const [revelarTest, setRevelarTest] = useState(false);
   const [guardandoSlide, setGuardandoSlide] = useState(false);
   const [reseteando, setReseteando] = useState(false);
@@ -96,7 +108,6 @@ export default function DocentePage() {
     };
   }, []);
 
-  // Cargar historial del docente autenticado
   useEffect(() => {
     if (!usuario) return;
     let cancelado = false;
@@ -114,7 +125,6 @@ export default function DocentePage() {
     };
   }, [usuario]);
 
-  // Suscripción Realtime cuando entra a una clase específica
   useEffect(() => {
     if (!sala?.codigo) return;
     const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
@@ -144,6 +154,15 @@ export default function DocentePage() {
   useEffect(() => {
     setRevelarTest(false);
   }, [sala?.pregunta?.id, sala?.slideIndex]);
+
+  const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
+    setTipo(nuevoTipo);
+    setConfigNueva((prev) => ({
+      ...prev,
+      visualizacion: nuevoTipo === "nube" ? "nube" : "barras",
+      respuestasMultiples: nuevoTipo === "nube" ? false : prev.respuestasMultiples,
+    }));
+  };
 
   const activarPresentacion = useCallback(() => {
     setAvisoSala("");
@@ -343,12 +362,6 @@ export default function DocentePage() {
     );
   };
 
-  const alternarCorrectaEleccion = (id: string) => {
-    setElecciones((prev) =>
-      prev.map((el) => (el.id === id ? { ...el, correcta: !el.correcta } : el))
-    );
-  };
-
   const quitarFilaEleccion = (id: string) => {
     setElecciones((prev) => {
       if (prev.length <= 2) return prev;
@@ -391,7 +404,13 @@ export default function DocentePage() {
         tipo,
         enunciado,
         opcionesLimpias,
-        correctasLimpias
+        correctasLimpias,
+        {
+          ...configNueva,
+          visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
+          respuestasMultiples:
+            tipo === "nube" ? false : configNueva.respuestasMultiples,
+        }
       );
       if (actualizada) {
         setSala(actualizada);
@@ -446,6 +465,7 @@ export default function DocentePage() {
             enunciado: slideDestino.enunciado,
             opciones: slideDestino.opciones,
             opcionesCorrectas: slideDestino.opcionesCorrectas ?? [],
+            config: slideDestino.config ?? CONFIG_DEFECTO,
             abierta: slideDestino.abierta,
             reseteadaEn: slideDestino.reseteadaEn,
           },
@@ -648,10 +668,11 @@ export default function DocentePage() {
     const correctasSet = new Set(
       (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
     );
-    const base = sala.pregunta.opciones.map((op) => ({
+    const base = sala.pregunta.opciones.map((op, idx) => ({
       opcion: op,
       votos: 0,
       esCorrecta: correctasSet.has(op.trim().toLowerCase()),
+      color: PALETA_DONUT[idx % PALETA_DONUT.length],
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
@@ -662,6 +683,11 @@ export default function DocentePage() {
       }
     }
     return base;
+  }, [sala]);
+
+  const comentariosRecibidos = useMemo(() => {
+    if (!sala?.respuestas) return [];
+    return sala.respuestas.filter((r) => Boolean(r.comentario && r.comentario.trim()));
   }, [sala]);
 
   const resumenTest = useMemo(() => {
@@ -801,7 +827,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 2: HISTORIAL ENLISTADO DE CLASES (CON EDITAR Y COMENZAR CLASE)
+  // VISTA 2: HISTORIAL ENLISTADO DE CLASES
   if (!sala) {
     return (
       <main className="min-h-screen bg-slate-50/60 text-[#14284b] flex flex-col justify-between">
@@ -951,6 +977,15 @@ export default function DocentePage() {
   const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
   const mostrarSolucionTest =
     sala.pregunta?.tipo === "test" && (revelarTest || !sala.pregunta.abierta);
+  const visualizacionActiva: TipoVisualizacion =
+    sala.pregunta?.tipo === "nube"
+      ? "nube"
+      : sala.pregunta?.config?.visualizacion ?? "barras";
+
+  // Cálculo de segmentos SVG para gráfico de donut
+  const radioDonut = 68;
+  const circunferenciaDonut = 2 * Math.PI * radioDonut;
+  let acumuladoOffset = 0;
 
   return (
     <main
@@ -1045,7 +1080,7 @@ export default function DocentePage() {
           }
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
                 {esDiapositivaQr
                   ? "Ingreso · Código QR"
@@ -1062,6 +1097,11 @@ export default function DocentePage() {
                   }`}
                 >
                   {sala.pregunta.abierta ? "Recibiendo respuestas" : "Votación cerrada"}
+                </span>
+              )}
+              {!esDiapositivaQr && sala.pregunta?.config?.respuestasMultiples && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Múltiple
                 </span>
               )}
             </div>
@@ -1194,41 +1234,166 @@ export default function DocentePage() {
                 )}
               </div>
 
-              {sala.pregunta.tipo === "nube" ? (
-                conteoPalabras.length === 0 ? (
-                  <div
-                    className={
-                      modoPresentacion
-                        ? "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-base text-slate-400 flex-1 flex items-center justify-center min-h-[280px]"
-                        : "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400"
-                    }
-                  >
-                    Esperando palabras de los estudiantes...
+              {visualizacionActiva === "nube" ? (
+                sala.pregunta.tipo === "nube" ? (
+                  conteoPalabras.length === 0 ? (
+                    <div
+                      className={
+                        modoPresentacion
+                          ? "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-base text-slate-400 flex-1 flex items-center justify-center min-h-[260px]"
+                          : "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400"
+                      }
+                    >
+                      Esperando palabras de los estudiantes...
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        modoPresentacion
+                          ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 sm:p-8 flex flex-wrap items-center justify-center gap-4 flex-1 content-center min-h-[260px]"
+                          : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 flex flex-wrap items-center justify-center gap-3.5 min-h-[200px]"
+                      }
+                    >
+                      {conteoPalabras.map(([palabra, cantidad]) => (
+                        <span
+                          key={palabra}
+                          style={{
+                            fontSize: `${Math.min(46, 19 + cantidad * 4)}px`,
+                          }}
+                          className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
+                        >
+                          {palabra}{" "}
+                          <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
+                            {cantidad}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )
+                ) : totalVotosOpciones === 0 ? (
+                  <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">
+                    Esperando votos de los estudiantes...
                   </div>
                 ) : (
-                  <div
-                    className={
-                      modoPresentacion
-                        ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 sm:p-8 flex flex-wrap items-center justify-center gap-4 flex-1 content-center min-h-[280px]"
-                        : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 flex flex-wrap items-center justify-center gap-3.5 min-h-[220px]"
-                    }
-                  >
-                    {conteoPalabras.map(([palabra, cantidad]) => (
-                      <span
-                        key={palabra}
-                        style={{
-                          fontSize: `${Math.min(46, 19 + cantidad * 4)}px`,
-                        }}
-                        className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
-                      >
-                        {palabra}{" "}
-                        <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
-                          {cantidad}
+                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 flex flex-wrap items-center justify-center gap-4 min-h-[200px]">
+                    {conteoOpciones
+                      .filter((item) => item.votos > 0)
+                      .map((item) => (
+                        <span
+                          key={item.opcion}
+                          style={{
+                            fontSize: `${Math.min(42, 18 + item.votos * 4)}px`,
+                          }}
+                          className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
+                        >
+                          {item.opcion}{" "}
+                          <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
+                            {item.votos}
+                          </span>
                         </span>
-                      </span>
-                    ))}
+                      ))}
                   </div>
                 )
+              ) : visualizacionActiva === "donut" ? (
+                <div className="grid md:grid-cols-12 gap-6 items-center py-2">
+                  <div className="md:col-span-5 flex flex-col items-center justify-center">
+                    <div className="relative w-48 h-48 flex items-center justify-center">
+                      <svg viewBox="0 0 180 180" className="w-48 h-48 -rotate-90">
+                        <circle
+                          cx="90"
+                          cy="90"
+                          r={radioDonut}
+                          fill="none"
+                          stroke="#e2e8f0"
+                          strokeWidth="22"
+                        />
+                        {totalVotosOpciones > 0 &&
+                          conteoOpciones.map((item) => {
+                            if (item.votos === 0) return null;
+                            const longitud =
+                              (item.votos / totalVotosOpciones) *
+                              circunferenciaDonut;
+                            const dashArray = `${longitud} ${circunferenciaDonut}`;
+                            const dashOffset = -acumuladoOffset;
+                            acumuladoOffset += longitud;
+                            return (
+                              <circle
+                                key={item.opcion}
+                                cx="90"
+                                cy="90"
+                                r={radioDonut}
+                                fill="none"
+                                stroke={
+                                  sala.pregunta?.tipo === "test" &&
+                                  mostrarSolucionTest &&
+                                  item.esCorrecta
+                                    ? "#059669"
+                                    : item.color
+                                }
+                                strokeWidth="22"
+                                strokeDasharray={dashArray}
+                                strokeDashoffset={dashOffset}
+                              />
+                            );
+                          })}
+                      </svg>
+                      <div className="absolute text-center">
+                        <span className="text-2xl font-black text-[#14284b] block leading-none">
+                          {totalVotosOpciones}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          votos
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-7 space-y-2.5">
+                    {conteoOpciones.map((item, idx) => {
+                      const pct =
+                        totalVotosOpciones > 0
+                          ? Math.round((item.votos / totalVotosOpciones) * 100)
+                          : 0;
+                      const destacarCorrecta =
+                        sala.pregunta?.tipo === "test" &&
+                        mostrarSolucionTest &&
+                        item.esCorrecta;
+                      const colorBadge = destacarCorrecta ? "#059669" : item.color;
+
+                      return (
+                        <div
+                          key={item.opcion}
+                          className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                            destacarCorrecta
+                              ? "border-emerald-500 bg-emerald-50/70"
+                              : "border-slate-200 bg-slate-50/60"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{ backgroundColor: colorBadge }}
+                              className="w-3.5 h-3.5 rounded-full shrink-0"
+                            />
+                            <span className="font-bold text-sm sm:text-base text-[#14284b] truncate">
+                              {idx + 1}. {item.opcion}
+                            </span>
+                            {destacarCorrecta && (
+                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
+                                Correcta
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-sm font-extrabold text-[#14284b] shrink-0">
+                            {pct}%{" "}
+                            <span className="text-xs font-semibold text-slate-500">
+                              ({item.votos})
+                            </span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               ) : (
                 <div className="flex-1 flex flex-col justify-center gap-3.5">
                   {conteoOpciones.map((item, idx) => {
@@ -1294,6 +1459,30 @@ export default function DocentePage() {
                   })}
                 </div>
               )}
+
+              {/* COMENTARIOS DE ESTUDIANTES */}
+              {comentariosRecibidos.length > 0 && (
+                <div className="border-t border-slate-100 pt-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Comentarios ({comentariosRecibidos.length})
+                  </h3>
+                  <div className="grid sm:grid-cols-2 gap-2.5 max-h-48 overflow-y-auto pr-1">
+                    {comentariosRecibidos.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-1"
+                      >
+                        <p className="text-xs font-bold text-[#7a1c2e]">
+                          {item.valor}
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          “{item.comentario}”
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1301,13 +1490,13 @@ export default function DocentePage() {
         {/* ZONA DE EDICIÓN / CREACIÓN DE PREGUNTAS (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
         {!modoPresentacion && (
           <section className="grid lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
               <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Guion de la clase ({totalSlides})
                 </h2>
                 <span className="text-[11px] text-slate-400">
-                  Clic en Proyectar para ir a pantalla completa
+                  Clic en Proyectar para pantalla completa
                 </span>
               </div>
 
@@ -1347,7 +1536,7 @@ export default function DocentePage() {
                               {item.enunciado}
                             </p>
                             <span className="text-[11px] text-slate-500">
-                              {etiquetaTipo}
+                              {etiquetaTipo} · {item.config?.visualizacion ?? "barras"}
                               {activo ? " · En pantalla" : ""}
                             </span>
                           </div>
@@ -1380,32 +1569,52 @@ export default function DocentePage() {
 
             <form
               onSubmit={handleAgregarSlide}
-              className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit"
+              className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit"
             >
               <div>
                 <h2 className="text-base font-extrabold text-[#14284b]">
                   Nueva pregunta
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Elige el formato y prepara tus opciones antes de iniciar la clase.
+                  Elige el formato, configura las opciones y visualizaciones antes de iniciar.
                 </p>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setTipo("test")}
-                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
+                  onClick={() => cambiarTipoPregunta("test")}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
                     tipo === "test"
                       ? "bg-[#14284b] text-white border-[#14284b]"
                       : "bg-white text-slate-700 border-slate-300"
                   }`}
                 >
-                  Tipo test
+                  <span>Tipo test</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold leading-none">
+                    <span
+                      className={`w-3.5 h-3.5 rounded-xs inline-flex items-center justify-center ${
+                        tipo === "test"
+                          ? "bg-emerald-500 text-white"
+                          : "bg-emerald-100 text-emerald-700"
+                      }`}
+                    >
+                      ✓
+                    </span>
+                    <span
+                      className={`w-3.5 h-3.5 rounded-xs inline-flex items-center justify-center ${
+                        tipo === "test"
+                          ? "bg-rose-500 text-white"
+                          : "bg-rose-100 text-rose-700"
+                      }`}
+                    >
+                      ×
+                    </span>
+                  </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTipo("opcion")}
+                  onClick={() => cambiarTipoPregunta("opcion")}
                   className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
                     tipo === "opcion"
                       ? "bg-[#14284b] text-white border-[#14284b]"
@@ -1416,7 +1625,7 @@ export default function DocentePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTipo("nube")}
+                  onClick={() => cambiarTipoPregunta("nube")}
                   className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
                     tipo === "nube"
                       ? "bg-[#14284b] text-white border-[#14284b]"
@@ -1435,7 +1644,7 @@ export default function DocentePage() {
                   type="text"
                   value={enunciado}
                   onChange={(e) => setEnunciado(e.target.value)}
-                  placeholder="Ej. ¿Cuál es el mecanismo principal...?"
+                  placeholder="Escribe aquí tu pregunta"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
                 />
               </div>
@@ -1448,7 +1657,7 @@ export default function DocentePage() {
                     </label>
                     {tipo === "test" && (
                       <span className="text-[11px] font-semibold text-emerald-700">
-                        Marca ✓ en la respuesta correcta
+                        Marca ✓ en correcta y × en incorrecta
                       </span>
                     )}
                   </div>
@@ -1472,18 +1681,48 @@ export default function DocentePage() {
                         </div>
 
                         {tipo === "test" && (
-                          <button
-                            type="button"
-                            onClick={() => alternarCorrectaEleccion(el.id)}
-                            title="Marcar como respuesta correcta"
-                            className={`px-2.5 py-2 rounded-xl text-xs font-extrabold border transition shrink-0 ${
-                              el.correcta
-                                ? "bg-emerald-600 text-white border-emerald-600"
-                                : "bg-white text-slate-500 border-slate-300 hover:border-emerald-500"
-                            }`}
-                          >
-                            ✓
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setElecciones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === el.id
+                                      ? { ...item, correcta: true }
+                                      : item
+                                  )
+                                )
+                              }
+                              title="Marcar como respuesta correcta"
+                              className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
+                                el.correcta
+                                  ? "bg-emerald-600 text-white border-emerald-600"
+                                  : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                              }`}
+                            >
+                              ✓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setElecciones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === el.id
+                                      ? { ...item, correcta: false }
+                                      : item
+                                  )
+                                )
+                              }
+                              title="Marcar como respuesta incorrecta"
+                              className={`px-2 py-2 rounded-xl text-xs font-extrabold border transition ${
+                                !el.correcta
+                                  ? "bg-rose-600 text-white border-rose-600"
+                                  : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
+                              }`}
+                            >
+                              ×
+                            </button>
+                          </div>
                         )}
 
                         {elecciones.length > 2 && (
@@ -1509,6 +1748,121 @@ export default function DocentePage() {
                   </button>
                 </div>
               )}
+
+              {/* PANEL DE AJUSTES DE VISUALIZACIÓN Y PARTICIPACIÓN */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+                {(tipo === "opcion" || tipo === "test") && (
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                      Visualización de resultados
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: "barras", label: "Gráfico de barras" },
+                          { id: "donut", label: "Gráfico de donut" },
+                          { id: "nube", label: "Nube de palabras" },
+                        ] as const
+                      ).map((vis) => {
+                        const activa = configNueva.visualizacion === vis.id;
+                        return (
+                          <button
+                            key={vis.id}
+                            type="button"
+                            onClick={() =>
+                              setConfigNueva((prev) => ({
+                                ...prev,
+                                visualizacion: vis.id,
+                              }))
+                            }
+                            className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition ${
+                              activa
+                                ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                                : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                            }`}
+                          >
+                            {vis.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="divide-y divide-slate-200/70">
+                  {(tipo === "opcion" || tipo === "test") && (
+                    <div className="py-2.5 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#14284b]">
+                          Respuestas múltiples
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Los estudiantes pueden elegir más de una opción.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={configNueva.respuestasMultiples}
+                        onClick={() =>
+                          setConfigNueva((prev) => ({
+                            ...prev,
+                            respuestasMultiples: !prev.respuestasMultiples,
+                          }))
+                        }
+                        className={`w-11 h-6 rounded-full transition p-0.5 shrink-0 ${
+                          configNueva.respuestasMultiples
+                            ? "bg-[#14284b]"
+                            : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                            configNueva.respuestasMultiples
+                              ? "translate-x-5"
+                              : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="py-2.5 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-extrabold text-[#14284b]">
+                        Permitir comentarios
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Permite que los estudiantes agreguen un comentario para explicar su respuesta.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={configNueva.permitirComentarios}
+                      onClick={() =>
+                        setConfigNueva((prev) => ({
+                          ...prev,
+                          permitirComentarios: !prev.permitirComentarios,
+                        }))
+                      }
+                      className={`w-11 h-6 rounded-full transition p-0.5 shrink-0 ${
+                        configNueva.permitirComentarios
+                          ? "bg-[#14284b]"
+                          : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          configNueva.permitirComentarios
+                            ? "translate-x-5"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
 
               <button
                 type="submit"
