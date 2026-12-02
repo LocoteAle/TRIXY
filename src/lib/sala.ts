@@ -630,7 +630,7 @@ export async function agregarSlide(
     tipo,
     enunciado: enunciado.trim(),
     opciones: tieneOpciones ? opciones : [],
-    opcionesCorrectas: tipo === "test" ? opcionesCorrectas : [],
+    opcionesCorrectas: tieneOpciones ? opcionesCorrectas : [],
     config: configNormalizada,
     abierta: true,
     respuestas: [],
