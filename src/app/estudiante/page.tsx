@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -41,6 +41,7 @@ function ContenidoEstudiante() {
   const [salaActiva, setSalaActiva] = useState<string>(salaParam);
   const [sala, setSala] = useState<Sala | null>(null);
   const [cargando, setCargando] = useState(Boolean(salaParam));
+  const [sincronizando, setSincronizando] = useState(false);
   const [errorSala, setErrorSala] = useState("");
   const [respuestaTexto, setRespuestaTexto] = useState("");
   const [seleccionadas, setSeleccionadas] = useState<string[]>([]);
@@ -48,6 +49,20 @@ function ContenidoEstudiante() {
   const [enviando, setEnviando] = useState(false);
   const [yaRespondio, setYaRespondio] = useState(false);
   const [respuestaGuardada, setRespuestaGuardada] = useState("");
+
+  const refrescarSalaManual = useCallback(async () => {
+    if (!salaActiva) return;
+    setSincronizando(true);
+    try {
+      const datos = await leerSala(salaActiva);
+      if (datos) {
+        setSala(datos);
+        setErrorSala("");
+      }
+    } finally {
+      setSincronizando(false);
+    }
+  }, [salaActiva]);
 
   useEffect(() => {
     if (!salaActiva) {
@@ -88,7 +103,7 @@ function ContenidoEstudiante() {
     const intervalo = window.setInterval(() => {
       void registrarPresenciaEstudiante(salaActiva, participanteId);
       void cargar(false);
-    }, 2000);
+    }, 1500);
 
     return () => {
       cancelado = true;
@@ -99,7 +114,7 @@ function ContenidoEstudiante() {
 
   useEffect(() => {
     const preguntaId = sala?.pregunta?.id;
-    if (!salaActiva || !preguntaId) {
+    if (!salaActiva || !preguntaId || sala?.esperandoQr) {
       setYaRespondio(false);
       setRespuestaGuardada("");
       setSeleccionadas([]);
@@ -133,6 +148,7 @@ function ContenidoEstudiante() {
     }
   }, [
     salaActiva,
+    sala?.esperandoQr,
     sala?.pregunta?.id,
     sala?.pregunta?.reseteadaEn,
     sala?.respuestas.length,
@@ -242,13 +258,23 @@ function ContenidoEstudiante() {
               <span className="text-xs font-extrabold tracking-widest uppercase px-3 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
                 Sala {salaActiva}
               </span>
-              <button
-                type="button"
-                onClick={handleCambiarSala}
-                className="text-xs font-semibold text-slate-600 hover:text-[#7a1c2e] px-2 py-1"
-              >
-                Salir
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={sincronizando}
+                  onClick={() => void refrescarSalaManual()}
+                  className="text-xs font-semibold text-[#14284b] hover:text-[#7a1c2e] px-2 py-1"
+                >
+                  {sincronizando ? "Sincronizando..." : "Actualizar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCambiarSala}
+                  className="text-xs font-semibold text-slate-600 hover:text-[#7a1c2e] px-2 py-1"
+                >
+                  Salir
+                </button>
+              </div>
             </>
           ) : (
             <Link
@@ -308,7 +334,23 @@ function ContenidoEstudiante() {
               Conectando con la sala {salaActiva}...
             </p>
           </div>
-        ) : sala?.esperandoQr || !sala?.pregunta ? (
+        ) : sala?.esperandoQr ? (
+          <div className="bg-slate-50 p-8 rounded-2xl border border-slate-200 text-center space-y-3">
+            <span className="inline-block text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
+              {sala?.titulo || `Sala ${salaActiva}`}
+            </span>
+            <h2 className="text-xl font-extrabold text-[#14284b]">
+              ¡Ya estás dentro de la clase!
+            </h2>
+            <p className="text-sm text-slate-600 max-w-sm mx-auto">
+              El docente está en la pantalla de ingreso. Espera a que inicie las preguntas.
+            </p>
+            <div className="pt-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#7a1c2e]">
+              <span className="w-2 h-2 rounded-full bg-[#7a1c2e] animate-pulse" />
+              Esperando al docente...
+            </div>
+          </div>
+        ) : !sala?.pregunta ? (
           <div className="bg-slate-50 p-8 rounded-2xl border border-slate-200 text-center space-y-3">
             <span className="inline-block text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
               {sala?.titulo || `Sala ${salaActiva}`}
