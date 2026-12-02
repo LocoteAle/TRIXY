@@ -36,9 +36,11 @@ export default function DocentePage() {
   const [creandoClase, setCreandoClase] = useState(false);
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
 
-  // Clase activa, modo presentación y modal QR
+  // Clase activa, presentación y slides
+  // slideVista = -1 significa "Diapositiva inicial de ingreso (QR en grande)"
   const [sala, setSala] = useState<Sala | null>(null);
   const [modoPresentacion, setModoPresentacion] = useState(false);
+  const [slideVista, setSlideVista] = useState<number>(-1);
   const [tipo, setTipo] = useState<TipoPregunta>("nube");
   const [enunciado, setEnunciado] = useState("");
   const [opcionesTexto, setOpcionesTexto] = useState("Opción A\nOpción B\nOpción C");
@@ -102,23 +104,27 @@ export default function DocentePage() {
 
   const activarPresentacion = async () => {
     setModoPresentacion(true);
+    setSlideVista(-1); // Empieza en la diapositiva del QR grande para que ingresen
     if (typeof document !== "undefined" && !document.fullscreenElement) {
       try {
         const target = presentacionRef.current ?? document.documentElement;
         await target.requestFullscreen?.();
       } catch {
-        // Si el navegador bloquea pantalla completa automática, se mantiene la vista limpia expandida
+        // Si el navegador bloquea pantalla completa automática, mantiene la vista expandida
       }
     }
   };
 
   const salirPresentacion = async () => {
     setModoPresentacion(false);
+    if (sala && sala.slides.length > 0) {
+      setSlideVista(sala.slideIndex >= 0 ? sala.slideIndex : 0);
+    }
     if (typeof document !== "undefined" && document.fullscreenElement) {
       try {
         await document.exitFullscreen?.();
       } catch {
-        // Ignorar si ya no está en pantalla completa
+        // Ignorar si ya salió de pantalla completa
       }
     }
   };
@@ -194,6 +200,7 @@ export default function DocentePage() {
     if (completa) {
       setMostrarQrModal(false);
       setModoPresentacion(false);
+      setSlideVista(completa.slides.length > 0 ? Math.max(0, completa.slideIndex) : -1);
       setSala(completa);
     }
   };
@@ -206,7 +213,7 @@ export default function DocentePage() {
 
   const qrUrl = useMemo(() => {
     if (!enlaceEstudiante) return "";
-    return `https://api.qrserver.com/v1/create-qr-code/?size=240x240&ecc=H&data=${encodeURIComponent(
+    return `https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&data=${encodeURIComponent(
       enlaceEstudiante
     )}`;
   }, [enlaceEstudiante]);
@@ -226,37 +233,58 @@ export default function DocentePage() {
     if (tipo === "opcion" && opciones.length < 2) return;
 
     setCambiandoSlide(true);
-    const actualizada = await agregarSlide(
-      sala.codigo,
-      tipo,
-      enunciado,
-      opciones
-    );
-    if (actualizada) {
-      setSala(actualizada);
-      setEnunciado("");
+    try {
+      const actualizada = await agregarSlide(
+        sala.codigo,
+        tipo,
+        enunciado,
+        opciones
+      );
+      if (actualizada) {
+        setSala(actualizada);
+        setSlideVista(actualizada.slideIndex >= 0 ? actualizada.slideIndex : 0);
+        setEnunciado("");
+      }
+    } finally {
+      setCambiandoSlide(false);
     }
-    setCambiandoSlide(false);
   };
 
   const handleCambiarSlide = async (nuevoIndice: number) => {
     if (!sala || cambiandoSlide) return;
-    setCambiandoSlide(true);
-    const actualizada = await seleccionarSlide(sala.codigo, nuevoIndice);
-    if (actualizada) {
-      setSala(actualizada);
+
+    // Si estamos en presentación y retrocedemos desde la pregunta 0 -> pasamos a diapositiva QR (-1)
+    if (modoPresentacion && nuevoIndice < 0) {
+      setSlideVista(-1);
+      return;
     }
-    setCambiandoSlide(false);
+
+    if (nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
+
+    setCambiandoSlide(true);
+    setSlideVista(nuevoIndice);
+    try {
+      const actualizada = await seleccionarSlide(sala.codigo, nuevoIndice);
+      if (actualizada) {
+        setSala(actualizada);
+      }
+    } finally {
+      setCambiandoSlide(false);
+    }
   };
 
   const handleEliminarSlide = async (indice: number) => {
     if (!sala || cambiandoSlide) return;
     setCambiandoSlide(true);
-    const actualizada = await eliminarSlide(sala.codigo, indice);
-    if (actualizada) {
-      setSala(actualizada);
+    try {
+      const actualizada = await eliminarSlide(sala.codigo, indice);
+      if (actualizada) {
+        setSala(actualizada);
+        setSlideVista(actualizada.slides.length > 0 ? Math.max(0, actualizada.slideIndex) : -1);
+      }
+    } finally {
+      setCambiandoSlide(false);
     }
-    setCambiandoSlide(false);
   };
 
   const handleCerrar = async () => {
@@ -450,18 +478,15 @@ export default function DocentePage() {
         </header>
 
         <section className="w-full max-w-5xl mx-auto px-6 py-8 flex-1 space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
-                Mis clases
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Crea una clase o abre cualquiera de tu lista para armar sus slides y proyectar en vivo.
-              </p>
-            </div>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
+              Mis clases
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Crea una clase o abre cualquiera de tu lista para armar sus slides y proyectar en vivo.
+            </p>
           </div>
 
-          {/* Crear nueva clase */}
           <form
             onSubmit={handleCrearClase}
             className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 shadow-sm"
@@ -483,7 +508,6 @@ export default function DocentePage() {
             </button>
           </form>
 
-          {/* Lista enlistada de clases */}
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -557,11 +581,13 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: SALA DE CLASE (MODO PREPARACIÓN VS PANTALLA COMPLETA DE PRESENTACIÓN)
+  // VISTA 3: SALA DE CLASE (CON SLIDE 0 = QR INICIAL EN PRESENTACIÓN)
   const totalSlides = sala.slides.length;
-  const indiceActual = sala.slideIndex;
-  const tieneAnterior = indiceActual > 0;
-  const tieneSiguiente = indiceActual >= 0 && indiceActual < totalSlides - 1;
+  const indiceActual = modoPresentacion ? slideVista : sala.slideIndex;
+  const esDiapositivaQr = modoPresentacion && indiceActual === -1;
+  const tieneAnterior = modoPresentacion ? indiceActual >= 0 : indiceActual > 0;
+  const tieneSiguiente =
+    indiceActual < totalSlides - 1 && totalSlides > 0;
   const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
 
   return (
@@ -580,7 +606,7 @@ export default function DocentePage() {
             : "max-w-5xl mx-auto space-y-5"
         }
       >
-        {/* BARRA SUPERIOR COMPACTA CON CÓDIGO, BOTÓN QR Y BOTÓN PRESENTACIÓN */}
+        {/* BARRA SUPERIOR COMPACTA */}
         <header
           className={
             modoPresentacion
@@ -604,13 +630,7 @@ export default function DocentePage() {
                   TRIXY MENTOR · Preparación de clase
                 </span>
               )}
-              <h1
-                className={
-                  modoPresentacion
-                    ? "text-lg sm:text-xl font-extrabold text-[#14284b] truncate"
-                    : "text-lg sm:text-xl font-extrabold text-[#14284b] truncate"
-                }
-              >
+              <h1 className="text-lg sm:text-xl font-extrabold text-[#14284b] truncate">
                 {sala.titulo}
               </h1>
             </div>
@@ -624,13 +644,15 @@ export default function DocentePage() {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMostrarQrModal(true)}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition"
-            >
-              Mostrar QR
-            </button>
+            {!esDiapositivaQr && (
+              <button
+                type="button"
+                onClick={() => setMostrarQrModal(true)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition"
+              >
+                Mostrar QR
+              </button>
+            )}
 
             {modoPresentacion ? (
               <button
@@ -652,7 +674,7 @@ export default function DocentePage() {
           </div>
         </header>
 
-        {/* ESCENARIO PRINCIPAL DE PREGUNTA Y RESPUESTAS DEL SLIDE */}
+        {/* ESCENARIO PRINCIPAL */}
         <section
           className={
             modoPresentacion
@@ -663,11 +685,13 @@ export default function DocentePage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5 shrink-0">
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
-                {totalSlides > 0
-                  ? `Slide ${indiceActual + 1} de ${totalSlides}`
-                  : "Sin slide activo"}
+                {esDiapositivaQr
+                  ? "Ingreso · Código QR"
+                  : totalSlides > 0
+                  ? `Pregunta ${Math.max(0, indiceActual) + 1} de ${totalSlides}`
+                  : "Sin preguntas aún"}
               </span>
-              {sala.pregunta && (
+              {!esDiapositivaQr && sala.pregunta && (
                 <span
                   className={`text-xs font-semibold px-3 py-1 rounded-full ${
                     sala.pregunta.abierta
@@ -681,11 +705,13 @@ export default function DocentePage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500 mr-1">
-                {sala.respuestas.length}{" "}
-                {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
-              </span>
-              {sala.pregunta?.abierta && (
+              {!esDiapositivaQr && (
+                <span className="text-xs font-bold text-slate-500 mr-1">
+                  {sala.respuestas.length}{" "}
+                  {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
+                </span>
+              )}
+              {!esDiapositivaQr && sala.pregunta?.abierta && (
                 <button
                   type="button"
                   onClick={handleCerrar}
@@ -697,7 +723,7 @@ export default function DocentePage() {
               <button
                 type="button"
                 disabled={!tieneAnterior || cambiandoSlide}
-                onClick={() => handleCambiarSlide(indiceActual - 1)}
+                onClick={() => void handleCambiarSlide(indiceActual - 1)}
                 className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-[#14284b] hover:bg-slate-100 disabled:opacity-40 transition"
               >
                 ← Anterior
@@ -705,15 +731,49 @@ export default function DocentePage() {
               <button
                 type="button"
                 disabled={!tieneSiguiente || cambiandoSlide}
-                onClick={() => handleCambiarSlide(indiceActual + 1)}
+                onClick={() => void handleCambiarSlide(indiceActual + 1)}
                 className="px-4 py-1.5 rounded-xl bg-[#7a1c2e] text-white text-xs font-bold hover:bg-[#5e1322] disabled:opacity-40 transition"
               >
-                Siguiente →
+                {esDiapositivaQr ? "Comenzar preguntas →" : "Siguiente →"}
               </button>
             </div>
           </div>
 
-          {!sala.pregunta ? (
+          {esDiapositivaQr ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-5 py-4">
+              <div className="space-y-1">
+                <p className="text-sm font-bold uppercase tracking-wider text-[#7a1c2e]">
+                  Escanea para unirte a la clase
+                </p>
+                <div className="text-5xl sm:text-6xl font-black tracking-widest text-[#14284b]">
+                  {sala.codigo}
+                </div>
+              </div>
+
+              {qrUrl && (
+                <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-slate-200 p-4 bg-white shadow-sm">
+                  <img
+                    src={qrUrl}
+                    alt={`QR de la sala ${sala.codigo}`}
+                    className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl block"
+                  />
+                  <div className="w-12 h-12 rounded-full bg-white border-2 border-[#14284b] shadow-sm flex items-center justify-center overflow-hidden absolute">
+                    <img
+                      src="/trixy-qr.jpg"
+                      alt="Símbolo TRIXY MENTOR"
+                      className="w-8 h-8 object-contain mix-blend-multiply"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-xs sm:text-sm text-slate-500">
+                {totalSlides > 0
+                  ? "Cuando todos estén listos, haz clic en «Comenzar preguntas →»."
+                  : "Sal de presentación para agregar preguntas a esta clase."}
+              </p>
+            </div>
+          ) : !sala.pregunta ? (
             <div className="py-12 text-center space-y-2 my-auto">
               <p className="text-base font-bold text-[#14284b]">
                 Aún no hay una pregunta proyectada en esta clase
@@ -856,7 +916,7 @@ export default function DocentePage() {
               ) : (
                 <div className="divide-y divide-slate-100">
                   {sala.slides.map((item, idx) => {
-                    const activo = idx === indiceActual;
+                    const activo = idx === sala.slideIndex;
                     return (
                       <div
                         key={item.id}
@@ -889,7 +949,7 @@ export default function DocentePage() {
                           <button
                             type="button"
                             disabled={cambiandoSlide || activo}
-                            onClick={() => handleCambiarSlide(idx)}
+                            onClick={() => void handleCambiarSlide(idx)}
                             className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
                               activo
                                 ? "bg-[#7a1c2e]/15 text-[#7a1c2e] cursor-default"
@@ -901,7 +961,7 @@ export default function DocentePage() {
                           <button
                             type="button"
                             disabled={cambiandoSlide}
-                            onClick={() => handleEliminarSlide(idx)}
+                            onClick={() => void handleEliminarSlide(idx)}
                             title="Quitar slide"
                             className="px-2 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                           >
@@ -992,7 +1052,7 @@ export default function DocentePage() {
         )}
       </div>
 
-      {/* MODAL PARA MOSTRAR QR SOLO CUANDO EL DOCENTE LO PIDE */}
+      {/* MODAL PARA MOSTRAR QR CUANDO SE NECESITE DURANTE UNA PREGUNTA */}
       {mostrarQrModal && (
         <div
           onClick={() => setMostrarQrModal(false)}
