@@ -304,6 +304,8 @@ function ContenidoEstudiante() {
                 <span className="text-xs font-bold uppercase tracking-wider text-[#7a1c2e]">
                   {sala.pregunta.tipo === "nube"
                     ? "Nube de Palabras"
+                    : sala.pregunta.tipo === "test"
+                    ? "Tipo Test"
                     : "Opción Múltiple"}
                 </span>
                 <span
