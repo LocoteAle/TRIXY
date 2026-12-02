@@ -12,6 +12,7 @@ import {
   eliminarSlide,
   leerSala,
   listarSalasDocente,
+  resetearRespuestas,
   seleccionarSlide,
   suscribirSala,
   type Sala,
@@ -46,6 +47,7 @@ export default function DocentePage() {
   const [enunciado, setEnunciado] = useState("");
   const [opcionesTexto, setOpcionesTexto] = useState("Opción A\nOpción B\nOpción C");
   const [guardandoSlide, setGuardandoSlide] = useState(false);
+  const [reseteando, setReseteando] = useState(false);
   const [avisoSala, setAvisoSala] = useState("");
   const [mostrarQrModal, setMostrarQrModal] = useState(false);
   const [origen, setOrigen] = useState("");
@@ -158,7 +160,6 @@ export default function DocentePage() {
     }
   }, []);
 
-  // Sincronizar cuando el usuario sale de pantalla completa con Esc del navegador
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onFullscreenChange = () => {
@@ -404,7 +405,6 @@ export default function DocentePage() {
     }
   }, [sala, modoPresentacion, indiceActual, cambiarSlideInstantaneo]);
 
-  // Teclado y presentador: Escape sale de clase/presentación; flechas/arriba/abajo cambian slides
   useEffect(() => {
     if (!sala) return;
 
@@ -480,6 +480,42 @@ export default function DocentePage() {
     if (!sala) return;
     const actualizada = await cerrarPregunta(sala.codigo);
     if (actualizada) setSala(actualizada);
+  };
+
+  const handleResetearRespuestas = async () => {
+    if (!sala || reseteando) return;
+    const confirmado = window.confirm(
+      "¿Borrar todas las respuestas de esta pregunta y volver a abrir la votación desde cero?"
+    );
+    if (!confirmado) return;
+
+    setAvisoSala("");
+    setReseteando(true);
+    bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+
+    setSala((prev) =>
+      prev
+        ? {
+            ...prev,
+            respuestas: [],
+            pregunta: prev.pregunta ? { ...prev.pregunta, abierta: true } : null,
+            slides: prev.slides.map((s, idx) =>
+              idx === prev.slideIndex ? { ...s, abierta: true, respuestas: [] } : s
+            ),
+          }
+        : prev
+    );
+
+    try {
+      const actualizada = await resetearRespuestas(sala.codigo);
+      if (actualizada) {
+        setSala(actualizada);
+      } else {
+        setAvisoSala("No se pudieron borrar las respuestas en la base de datos.");
+      }
+    } finally {
+      setReseteando(false);
+    }
   };
 
   const conteoPalabras = useMemo(() => {
@@ -899,12 +935,22 @@ export default function DocentePage() {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!esDiapositivaQr && (
                 <span className="text-xs font-bold text-slate-500 mr-1">
                   {sala.respuestas.length}{" "}
                   {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                 </span>
+              )}
+              {!esDiapositivaQr && sala.pregunta && sala.respuestas.length > 0 && (
+                <button
+                  type="button"
+                  disabled={reseteando}
+                  onClick={() => void handleResetearRespuestas()}
+                  className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50/70 text-amber-800 text-xs font-bold hover:bg-amber-100 transition disabled:opacity-50"
+                >
+                  {reseteando ? "Reseteando..." : "Resetear respuestas"}
+                </button>
               )}
               {!esDiapositivaQr && sala.pregunta?.abierta && (
                 <button
