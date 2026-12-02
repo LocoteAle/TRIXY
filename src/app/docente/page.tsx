@@ -363,6 +363,7 @@ export default function DocentePage() {
             enunciado: slideDestino.enunciado,
             opciones: slideDestino.opciones,
             abierta: slideDestino.abierta,
+            reseteadaEn: slideDestino.reseteadaEn,
           },
           respuestas: slideDestino.respuestas ?? [],
         };
@@ -493,14 +494,19 @@ export default function DocentePage() {
     setReseteando(true);
     bloqueoRealtimeHastaRef.current = Date.now() + 1800;
 
+    const marcaReseteo = Date.now();
     setSala((prev) =>
       prev
         ? {
             ...prev,
             respuestas: [],
-            pregunta: prev.pregunta ? { ...prev.pregunta, abierta: true } : null,
+            pregunta: prev.pregunta
+              ? { ...prev.pregunta, abierta: true, reseteadaEn: marcaReseteo }
+              : null,
             slides: prev.slides.map((s, idx) =>
-              idx === prev.slideIndex ? { ...s, abierta: true, respuestas: [] } : s
+              idx === prev.slideIndex
+                ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
+                : s
             ),
           }
         : prev
@@ -541,8 +547,6 @@ export default function DocentePage() {
       );
       if (hallado) {
         hallado.votos += 1;
-      } else {
-        base.push({ opcion: r.valor.trim(), votos: 1 });
       }
     }
     return base;
