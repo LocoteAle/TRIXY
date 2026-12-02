@@ -352,8 +352,7 @@ export default function DocentePage() {
   const quitarFilaEleccion = (id: string) => {
     setElecciones((prev) => {
       if (prev.length <= 2) return prev;
-      const filtradas = prev.filter((el) => el.id !== id);
-      return filtradas;
+      return prev.filter((el) => el.id !== id);
     });
   };
 
@@ -403,7 +402,7 @@ export default function DocentePage() {
           prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
         );
       } else {
-        setAvisoSala("No se pudo guardar el slide. Revisa la conexión con Supabase.");
+        setAvisoSala("No se pudo guardar la pregunta. Revisa la conexión con Supabase.");
       }
     } finally {
       setGuardandoSlide(false);
@@ -896,7 +895,7 @@ export default function DocentePage() {
                           </h3>
                           <p className="text-xs text-slate-500 mt-0.5">
                             {item.slides.length}{" "}
-                            {item.slides.length === 1 ? "slide" : "slides"} ·{" "}
+                            {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
                             {new Date(item.creadaEn).toLocaleDateString()}
                           </p>
                         </div>
@@ -1170,8 +1169,8 @@ export default function DocentePage() {
               </p>
               <p className="text-sm text-slate-500">
                 {modoPresentacion
-                  ? "Pulsa Esc para salir de presentación y agregar slides a esta clase."
-                  : "Agrega tu primer slide más abajo para comenzar a recibir respuestas en vivo."}
+                  ? "Pulsa Esc para salir de presentación y agregar preguntas a esta clase."
+                  : "Agrega tu primera pregunta más abajo para comenzar a recibir respuestas en vivo."}
               </p>
             </div>
           ) : (
@@ -1299,7 +1298,7 @@ export default function DocentePage() {
           )}
         </section>
 
-        {/* ZONA DE EDICIÓN / CREACIÓN DE SLIDES (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
+        {/* ZONA DE EDICIÓN / CREACIÓN DE PREGUNTAS (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
         {!modoPresentacion && (
           <section className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -1366,7 +1365,7 @@ export default function DocentePage() {
                             type="button"
                             disabled={guardandoSlide}
                             onClick={() => void handleEliminarSlide(idx)}
-                            title="Quitar slide"
+                            title="Quitar pregunta"
                             className="px-2 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                           >
                             ×
@@ -1385,7 +1384,7 @@ export default function DocentePage() {
             >
               <div>
                 <h2 className="text-base font-extrabold text-[#14284b]">
-                  Nueva pregunta (slide)
+                  Nueva pregunta
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Elige el formato y prepara tus opciones antes de iniciar la clase.
@@ -1516,7 +1515,7 @@ export default function DocentePage() {
                 disabled={guardandoSlide}
                 className="w-full py-2.5 px-4 rounded-xl bg-[#7a1c2e] text-white text-sm font-bold hover:bg-[#5e1322] transition disabled:opacity-60"
               >
-                {guardandoSlide ? "Guardando..." : "+ Agregar slide"}
+                {guardandoSlide ? "Guardando..." : "+ Agregar pregunta"}
               </button>
             </form>
           </section>
