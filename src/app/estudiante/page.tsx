@@ -6,6 +6,8 @@ import Link from "next/link";
 import {
   enviarRespuesta,
   leerSala,
+  registrarPresenciaEstudiante,
+  salirDeSalaEstudiante,
   suscribirSala,
   type Sala,
 } from "@/lib/sala";
@@ -18,6 +20,17 @@ function limpiarClavesPregunta(salaCodigo: string, preguntaId: string) {
       localStorage.removeItem(clave);
     }
   }
+}
+
+function obtenerParticipanteId(): string {
+  if (typeof window === "undefined") return "est-ssr";
+  const clave = "trixy_participante_id";
+  let existente = sessionStorage.getItem(clave);
+  if (!existente) {
+    existente = `est-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem(clave, existente);
+  }
+  return existente;
 }
 
 function ContenidoEstudiante() {
@@ -44,6 +57,7 @@ function ContenidoEstudiante() {
     let cancelado = false;
     setCargando(true);
     setErrorSala("");
+    const participanteId = obtenerParticipanteId();
 
     const cargar = async (mostrarCarga = false) => {
       if (mostrarCarga && !cancelado) setCargando(true);
@@ -59,6 +73,7 @@ function ContenidoEstudiante() {
       setCargando(false);
     };
 
+    void registrarPresenciaEstudiante(salaActiva, participanteId);
     void cargar(true);
 
     const desuscribir = suscribirSala(salaActiva, (actualizada) => {
@@ -69,8 +84,9 @@ function ContenidoEstudiante() {
     });
 
     const intervalo = window.setInterval(() => {
+      void registrarPresenciaEstudiante(salaActiva, participanteId);
       void cargar(false);
-    }, 1500);
+    }, 2000);
 
     return () => {
       cancelado = true;
@@ -90,7 +106,6 @@ function ContenidoEstudiante() {
     const rondaId = sala?.pregunta?.reseteadaEn ?? 0;
     const claveActual = `trixy_resp_${salaActiva}_${preguntaId}_${rondaId}`;
 
-    // Si en la sala ya no hay respuestas y el estudiante tenía una guardada, se reseteó la votación
     if (sala.respuestas.length === 0) {
       limpiarClavesPregunta(salaActiva, preguntaId);
       setYaRespondio(false);
@@ -108,7 +123,12 @@ function ContenidoEstudiante() {
       setRespuestaGuardada("");
       setRespuestaTexto("");
     }
-  }, [salaActiva, sala?.pregunta?.id, sala?.pregunta?.reseteadaEn, sala?.respuestas.length]);
+  }, [
+    salaActiva,
+    sala?.pregunta?.id,
+    sala?.pregunta?.reseteadaEn,
+    sala?.respuestas.length,
+  ]);
 
   const handleUnirse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,12 +142,18 @@ function ContenidoEstudiante() {
       setErrorSala(`No existe la sala "${limpio}". Revisa el código.`);
       return;
     }
+    const participanteId = obtenerParticipanteId();
+    await registrarPresenciaEstudiante(limpio, participanteId);
     setSalaActiva(limpio);
     setSala(datos);
     setCargando(false);
   };
 
   const handleCambiarSala = () => {
+    const participanteId = obtenerParticipanteId();
+    if (salaActiva) {
+      void salirDeSalaEstudiante(salaActiva, participanteId);
+    }
     setSalaActiva("");
     setSala(null);
     setCodigoInput("");
@@ -141,7 +167,8 @@ function ContenidoEstudiante() {
       !preguntaId ||
       !valorAEnviar.trim() ||
       enviando ||
-      yaRespondio
+      yaRespondio ||
+      sala?.esperandoQr
     ) {
       return;
     }
@@ -246,7 +273,7 @@ function ContenidoEstudiante() {
               Conectando con la sala {salaActiva}...
             </p>
           </div>
-        ) : !sala?.pregunta ? (
+        ) : sala?.esperandoQr || !sala?.pregunta ? (
           <div className="bg-slate-50 p-8 rounded-2xl border border-slate-200 text-center space-y-3">
             <span className="inline-block text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
               {sala?.titulo || `Sala ${salaActiva}`}
@@ -255,11 +282,11 @@ function ContenidoEstudiante() {
               ¡Ya estás dentro de la clase!
             </h2>
             <p className="text-sm text-slate-600 max-w-sm mx-auto">
-              Mantén esta pantalla abierta. En cuanto el docente lance una pregunta, aparecerá aquí automáticamente.
+              Espera a que el docente muestre la pregunta o las preguntas.
             </p>
             <div className="pt-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#7a1c2e]">
               <span className="w-2 h-2 rounded-full bg-[#7a1c2e] animate-pulse" />
-              Esperando actividad...
+              Esperando al docente...
             </div>
           </div>
         ) : (
