@@ -19,6 +19,15 @@ export type Respuesta = {
   ts: number;
 };
 
+export type SlidePregunta = {
+  id: string;
+  tipo: TipoPregunta;
+  enunciado: string;
+  opciones: string[];
+  abierta: boolean;
+  respuestas: Respuesta[];
+};
+
 export type PreguntaHistorial = {
   id: string;
   tipo: TipoPregunta;
@@ -36,6 +45,8 @@ export type Sala = {
   pregunta: PreguntaActiva | null;
   respuestas: Respuesta[];
   historialPreguntas: PreguntaHistorial[];
+  slides: SlidePregunta[];
+  slideIndex: number;
 };
 
 const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -47,6 +58,97 @@ function generarCodigoAleatorio(longitud = 4): string {
     codigo += LETRAS[idx];
   }
   return codigo;
+}
+
+function extraerSlidesYActiva(
+  rawPregunta: Record<string, unknown> | null,
+  respuestasEnTabla: Respuesta[]
+): {
+  preguntaActual: PreguntaActiva | null;
+  slides: SlidePregunta[];
+  slideIndex: number;
+  historialPreguntas: PreguntaHistorial[];
+} {
+  const historialPreguntas: PreguntaHistorial[] = Array.isArray(
+    rawPregunta?._historial
+  )
+    ? (rawPregunta._historial as PreguntaHistorial[])
+    : [];
+
+  let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
+    ? (rawPregunta._slides as SlidePregunta[]).map((s) => ({
+        id: String(s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+        tipo: (s.tipo as TipoPregunta) ?? "nube",
+        enunciado: String(s.enunciado ?? ""),
+        opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
+        abierta: s.abierta !== false,
+        respuestas: Array.isArray(s.respuestas) ? (s.respuestas as Respuesta[]) : [],
+      }))
+    : [];
+
+  let slideIndex =
+    typeof rawPregunta?._slideIndex === "number" ? rawPregunta._slideIndex : -1;
+
+  // Compatibilidad con salas antiguas que tenían una sola pregunta sin _slides
+  if (slides.length === 0 && rawPregunta && rawPregunta.enunciado) {
+    slides = [
+      {
+        id: String(rawPregunta.id ?? `${Date.now()}`),
+        tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
+        enunciado: String(rawPregunta.enunciado ?? ""),
+        opciones: Array.isArray(rawPregunta.opciones)
+          ? (rawPregunta.opciones as string[])
+          : [],
+        abierta: Boolean(rawPregunta.abierta),
+        respuestas: respuestasEnTabla,
+      },
+    ];
+    slideIndex = 0;
+  }
+
+  if (slides.length > 0) {
+    if (slideIndex < 0 || slideIndex >= slides.length) {
+      slideIndex = 0;
+    }
+    // Sincronizar respuestas vivas de la tabla en el slide activo
+    slides = slides.map((s, idx) =>
+      idx === slideIndex ? { ...s, respuestas: respuestasEnTabla } : s
+    );
+    const activa = slides[slideIndex];
+    return {
+      preguntaActual: {
+        id: activa.id,
+        tipo: activa.tipo,
+        enunciado: activa.enunciado,
+        opciones: activa.opciones,
+        abierta: activa.abierta,
+      },
+      slides,
+      slideIndex,
+      historialPreguntas,
+    };
+  }
+
+  return {
+    preguntaActual: null,
+    slides: [],
+    slideIndex: -1,
+    historialPreguntas,
+  };
+}
+
+function construirPayloadPregunta(
+  preguntaActual: PreguntaActiva | null,
+  slides: SlidePregunta[],
+  slideIndex: number,
+  historialPreguntas: PreguntaHistorial[]
+) {
+  return {
+    ...(preguntaActual ?? {}),
+    _slides: slides,
+    _slideIndex: slideIndex,
+    _historial: historialPreguntas,
+  };
 }
 
 async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
@@ -67,32 +169,20 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     .eq("sala_codigo", codigoLimpio)
     .order("creada_en", { ascending: true });
 
-  const respuestas: Respuesta[] = (filasResp ?? []).map((r: Record<string, unknown>) => ({
-    id: String(r.id),
-    nombre: String(r.nombre ?? "Estudiante"),
-    valor: String(r.valor ?? ""),
-    ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
-  }));
+  const respuestas: Respuesta[] = (filasResp ?? []).map(
+    (r: Record<string, unknown>) => ({
+      id: String(r.id),
+      nombre: String(r.nombre ?? "Estudiante"),
+      valor: String(r.valor ?? ""),
+      ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
+    })
+  );
 
-  const rawPregunta = (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-  const historialPreguntas: PreguntaHistorial[] = Array.isArray(
-    rawPregunta?._historial
-  )
-    ? (rawPregunta._historial as PreguntaHistorial[])
-    : [];
+  const rawPregunta =
+    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
 
-  let preguntaActual: PreguntaActiva | null = null;
-  if (rawPregunta && rawPregunta.enunciado) {
-    preguntaActual = {
-      id: String(rawPregunta.id ?? ""),
-      tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
-      enunciado: String(rawPregunta.enunciado ?? ""),
-      opciones: Array.isArray(rawPregunta.opciones)
-        ? (rawPregunta.opciones as string[])
-        : [],
-      abierta: Boolean(rawPregunta.abierta),
-    };
-  }
+  const { preguntaActual, slides, slideIndex, historialPreguntas } =
+    extraerSlidesYActiva(rawPregunta, respuestas);
 
   return {
     codigo: String(filaSala.codigo),
@@ -104,6 +194,8 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     pregunta: preguntaActual,
     respuestas,
     historialPreguntas,
+    slides,
+    slideIndex,
   };
 }
 
@@ -117,25 +209,10 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
   if (error || !data) return [];
 
   return data.map((fila: Record<string, unknown>) => {
-    const rawPregunta = (fila.pregunta as Record<string, unknown> | null) ?? null;
-    const historialPreguntas: PreguntaHistorial[] = Array.isArray(
-      rawPregunta?._historial
-    )
-      ? (rawPregunta._historial as PreguntaHistorial[])
-      : [];
-
-    let preguntaActual: PreguntaActiva | null = null;
-    if (rawPregunta && rawPregunta.enunciado) {
-      preguntaActual = {
-        id: String(rawPregunta.id ?? ""),
-        tipo: (rawPregunta.tipo as TipoPregunta) ?? "nube",
-        enunciado: String(rawPregunta.enunciado ?? ""),
-        opciones: Array.isArray(rawPregunta.opciones)
-          ? (rawPregunta.opciones as string[])
-          : [],
-        abierta: Boolean(rawPregunta.abierta),
-      };
-    }
+    const rawPregunta =
+      (fila.pregunta as Record<string, unknown> | null) ?? null;
+    const { preguntaActual, slides, slideIndex, historialPreguntas } =
+      extraerSlidesYActiva(rawPregunta, []);
 
     return {
       codigo: String(fila.codigo),
@@ -147,12 +224,18 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
       pregunta: preguntaActual,
       respuestas: [],
       historialPreguntas,
+      slides,
+      slideIndex,
     };
   });
 }
 
-export async function crearSala(titulo?: string, docenteId?: string): Promise<Sala> {
+export async function crearSala(
+  titulo?: string,
+  docenteId?: string
+): Promise<Sala> {
   const tituloFinal = titulo?.trim() || "Clase sin título";
+  const payloadInicial = construirPayloadPregunta(null, [], -1, []);
 
   for (let intento = 0; intento < 8; intento++) {
     const codigo = generarCodigoAleatorio(4);
@@ -167,7 +250,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
         codigo,
         titulo: tituloFinal,
         docente_id: docenteId ?? null,
-        pregunta: { _historial: [] },
+        pregunta: payloadInicial,
       });
 
       if (!error) {
@@ -179,6 +262,8 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
           pregunta: null,
           respuestas: [],
           historialPreguntas: [],
+          slides: [],
+          slideIndex: -1,
         };
       }
     }
@@ -189,7 +274,7 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
     codigo: respaldo,
     titulo: tituloFinal,
     docente_id: docenteId ?? null,
-    pregunta: { _historial: [] },
+    pregunta: payloadInicial,
   });
   return {
     codigo: respaldo,
@@ -199,14 +284,30 @@ export async function crearSala(titulo?: string, docenteId?: string): Promise<Sa
     pregunta: null,
     respuestas: [],
     historialPreguntas: [],
+    slides: [],
+    slideIndex: -1,
   };
+}
+
+export async function eliminarSala(codigo: string): Promise<boolean> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  if (!codigoLimpio) return false;
+
+  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+  const { error } = await supabase
+    .from("salas")
+    .delete()
+    .eq("codigo", codigoLimpio);
+
+  return !error;
 }
 
 export async function leerSala(codigo: string): Promise<Sala | null> {
   return armarSalaCompleta(codigo);
 }
 
-export async function lanzarPregunta(
+// Agregar un nuevo slide (pregunta) al guion de la clase
+export async function agregarSlide(
   codigo: string,
   tipo: TipoPregunta,
   enunciado: string,
@@ -214,43 +315,176 @@ export async function lanzarPregunta(
 ): Promise<Sala | null> {
   const codigoLimpio = codigo.trim().toUpperCase();
   const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual) return null;
+  if (!actual || !enunciado.trim()) return null;
 
-  const historialActualizado: PreguntaHistorial[] = [...actual.historialPreguntas];
-
-  if (actual.pregunta && actual.pregunta.enunciado) {
-    historialActualizado.unshift({
-      id: actual.pregunta.id,
-      tipo: actual.pregunta.tipo,
-      enunciado: actual.pregunta.enunciado,
-      opciones: actual.pregunta.opciones,
-      respuestas: actual.respuestas,
-      cerradaEn: Date.now(),
-    });
-  }
-
-  const nuevaPregunta: PreguntaActiva = {
+  const nuevoSlide: SlidePregunta = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     tipo,
     enunciado: enunciado.trim(),
     opciones: tipo === "opcion" ? opciones : [],
     abierta: true,
+    respuestas: [],
   };
 
-  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+  const slidesActualizados = [...actual.slides, nuevoSlide];
+  const nuevoIndice =
+    actual.slideIndex >= 0 ? actual.slideIndex : 0;
+  const activa = slidesActualizados[nuevoIndice];
+
+  const preguntaActiva: PreguntaActiva = {
+    id: activa.id,
+    tipo: activa.tipo,
+    enunciado: activa.enunciado,
+    opciones: activa.opciones,
+    abierta: activa.abierta,
+  };
 
   const { error } = await supabase
     .from("salas")
     .update({
-      pregunta: {
-        ...nuevaPregunta,
-        _historial: historialActualizado,
-      },
+      pregunta: construirPayloadPregunta(
+        preguntaActiva,
+        slidesActualizados,
+        nuevoIndice,
+        actual.historialPreguntas
+      ),
     })
     .eq("codigo", codigoLimpio);
 
   if (error) return null;
   return armarSalaCompleta(codigoLimpio);
+}
+
+// Cambiar al slide indicado (Anterior / Siguiente / Clic directo) y sincronizar al estudiante
+export async function seleccionarSlide(
+  codigo: string,
+  nuevoIndice: number
+): Promise<Sala | null> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual || actual.slides.length === 0) return actual;
+  if (nuevoIndice < 0 || nuevoIndice >= actual.slides.length) return actual;
+  if (nuevoIndice === actual.slideIndex) return actual;
+
+  // Guardar las respuestas actuales en el slide que estamos dejando
+  const slidesConRespaldo = actual.slides.map((s, idx) =>
+    idx === actual.slideIndex ? { ...s, respuestas: actual.respuestas } : s
+  );
+
+  const destino = slidesConRespaldo[nuevoIndice];
+
+  // Reemplazar filas de tabla respuestas con las del slide destino para que Realtime las muestre
+  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+
+  if (destino.respuestas.length > 0) {
+    await supabase.from("respuestas").insert(
+      destino.respuestas.map((r) => ({
+        sala_codigo: codigoLimpio,
+        nombre: r.nombre,
+        valor: r.valor,
+      }))
+    );
+  }
+
+  const preguntaActiva: PreguntaActiva = {
+    id: destino.id,
+    tipo: destino.tipo,
+    enunciado: destino.enunciado,
+    opciones: destino.opciones,
+    abierta: destino.abierta,
+  };
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        preguntaActiva,
+        slidesConRespaldo,
+        nuevoIndice,
+        actual.historialPreguntas
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
+  if (error) return null;
+  return armarSalaCompleta(codigoLimpio);
+}
+
+// Eliminar un slide del guion
+export async function eliminarSlide(
+  codigo: string,
+  indiceAEliminar: number
+): Promise<Sala | null> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual || indiceAEliminar < 0 || indiceAEliminar >= actual.slides.length) {
+    return actual;
+  }
+
+  const restantes = actual.slides.filter((_, idx) => idx !== indiceAEliminar);
+
+  if (restantes.length === 0) {
+    await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+    const { error } = await supabase
+      .from("salas")
+      .update({
+        pregunta: construirPayloadPregunta(null, [], -1, actual.historialPreguntas),
+      })
+      .eq("codigo", codigoLimpio);
+    if (error) return null;
+    return armarSalaCompleta(codigoLimpio);
+  }
+
+  const nuevoIndice = Math.min(actual.slideIndex, restantes.length - 1);
+  const destino = restantes[nuevoIndice];
+
+  if (indiceAEliminar === actual.slideIndex) {
+    await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
+    if (destino.respuestas.length > 0) {
+      await supabase.from("respuestas").insert(
+        destino.respuestas.map((r) => ({
+          sala_codigo: codigoLimpio,
+          nombre: r.nombre,
+          valor: r.valor,
+        }))
+      );
+    }
+  }
+
+  const preguntaActiva: PreguntaActiva = {
+    id: destino.id,
+    tipo: destino.tipo,
+    enunciado: destino.enunciado,
+    opciones: destino.opciones,
+    abierta: destino.abierta,
+  };
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        preguntaActiva,
+        restantes,
+        nuevoIndice,
+        actual.historialPreguntas
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
+  if (error) return null;
+  return armarSalaCompleta(codigoLimpio);
+}
+
+// Compatibilidad si algo llama a lanzarPregunta directamente
+export async function lanzarPregunta(
+  codigo: string,
+  tipo: TipoPregunta,
+  enunciado: string,
+  opciones: string[] = []
+): Promise<Sala | null> {
+  const conSlide = await agregarSlide(codigo, tipo, enunciado, opciones);
+  if (!conSlide) return null;
+  return seleccionarSlide(codigo, conSlide.slides.length - 1);
 }
 
 export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
@@ -263,13 +497,21 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
     abierta: false,
   };
 
+  const slidesActualizados = actual.slides.map((s, idx) =>
+    idx === actual.slideIndex
+      ? { ...s, abierta: false, respuestas: actual.respuestas }
+      : s
+  );
+
   const { error } = await supabase
     .from("salas")
     .update({
-      pregunta: {
-        ...cerrada,
-        _historial: actual.historialPreguntas,
-      },
+      pregunta: construirPayloadPregunta(
+        cerrada,
+        slidesActualizados,
+        actual.slideIndex,
+        actual.historialPreguntas
+      ),
     })
     .eq("codigo", codigoLimpio);
 
