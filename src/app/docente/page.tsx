@@ -5,11 +5,14 @@ import Link from "next/link";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import {
+  agregarSlide,
   cerrarPregunta,
   crearSala,
-  lanzarPregunta,
+  eliminarSala,
+  eliminarSlide,
   leerSala,
   listarSalasDocente,
+  seleccionarSlide,
   suscribirSala,
   type Sala,
   type TipoPregunta,
@@ -31,12 +34,14 @@ export default function DocentePage() {
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
   const [tituloNuevaClase, setTituloNuevaClase] = useState("");
   const [creandoClase, setCreandoClase] = useState(false);
+  const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
 
-  // Clase activa (solo al hacer clic en una del historial)
+  // Clase activa y guion de slides
   const [sala, setSala] = useState<Sala | null>(null);
   const [tipo, setTipo] = useState<TipoPregunta>("nube");
   const [enunciado, setEnunciado] = useState("");
   const [opcionesTexto, setOpcionesTexto] = useState("Opción A\nOpción B\nOpción C");
+  const [cambiandoSlide, setCambiandoSlide] = useState(false);
   const [origen, setOrigen] = useState("");
 
   useEffect(() => {
@@ -137,6 +142,25 @@ export default function DocentePage() {
     setCreandoClase(false);
   };
 
+  const handleEliminarClase = async (
+    e: React.MouseEvent,
+    codigo: string,
+    titulo: string
+  ) => {
+    e.stopPropagation();
+    const confirmado = window.confirm(
+      `¿Eliminar la clase "${titulo}" (${codigo})? Se borrarán todas sus preguntas y respuestas.`
+    );
+    if (!confirmado) return;
+
+    setEliminandoCodigo(codigo);
+    const ok = await eliminarSala(codigo);
+    if (ok) {
+      setHistorial((prev) => prev.filter((item) => item.codigo !== codigo));
+    }
+    setEliminandoCodigo(null);
+  };
+
   const handleAbrirClase = async (codigo: string) => {
     const completa = await leerSala(codigo);
     if (completa) {
@@ -157,7 +181,7 @@ export default function DocentePage() {
     )}`;
   }, [enlaceEstudiante]);
 
-  const handleLanzar = async (e: React.FormEvent) => {
+  const handleAgregarSlide = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sala || !enunciado.trim()) return;
 
@@ -171,7 +195,8 @@ export default function DocentePage() {
 
     if (tipo === "opcion" && opciones.length < 2) return;
 
-    const actualizada = await lanzarPregunta(
+    setCambiandoSlide(true);
+    const actualizada = await agregarSlide(
       sala.codigo,
       tipo,
       enunciado,
@@ -181,6 +206,27 @@ export default function DocentePage() {
       setSala(actualizada);
       setEnunciado("");
     }
+    setCambiandoSlide(false);
+  };
+
+  const handleCambiarSlide = async (nuevoIndice: number) => {
+    if (!sala || cambiandoSlide) return;
+    setCambiandoSlide(true);
+    const actualizada = await seleccionarSlide(sala.codigo, nuevoIndice);
+    if (actualizada) {
+      setSala(actualizada);
+    }
+    setCambiandoSlide(false);
+  };
+
+  const handleEliminarSlide = async (indice: number) => {
+    if (!sala || cambiandoSlide) return;
+    setCambiandoSlide(true);
+    const actualizada = await eliminarSlide(sala.codigo, indice);
+    if (actualizada) {
+      setSala(actualizada);
+    }
+    setCambiandoSlide(false);
   };
 
   const handleCerrar = async () => {
@@ -343,7 +389,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 2: HISTORIAL DE CLASES DEL DOCENTE (antes de entrar a preguntas y QR)
+  // VISTA 2: HISTORIAL DE CLASES DEL DOCENTE (con opción de eliminar clase)
   if (!sala) {
     return (
       <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
@@ -377,7 +423,7 @@ export default function DocentePage() {
               Mis clases
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Crea una clase nueva o selecciona una de tu historial para abrir sus preguntas y código QR.
+              Crea una clase nueva, entra a una existente para armar tus slides o elimina las pruebas que ya no necesites.
             </p>
           </div>
 
@@ -418,27 +464,48 @@ export default function DocentePage() {
             ) : (
               <div className="grid sm:grid-cols-2 gap-4">
                 {historial.map((item) => (
-                  <button
+                  <div
                     key={item.codigo}
-                    type="button"
                     onClick={() => handleAbrirClase(item.codigo)}
-                    className="text-left bg-white border border-slate-200 hover:border-[#7a1c2e] rounded-2xl p-5 shadow-sm transition group"
+                    className="cursor-pointer text-left bg-white border border-slate-200 hover:border-[#7a1c2e] rounded-2xl p-5 shadow-sm transition group flex flex-col justify-between"
                   >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
-                        Sala {item.codigo}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-xs font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#14284b]/10 text-[#14284b]">
+                          Sala {item.codigo}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-400">
+                            {new Date(item.creadaEn).toLocaleDateString()}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={eliminandoCodigo === item.codigo}
+                            onClick={(e) =>
+                              handleEliminarClase(e, item.codigo, item.titulo)
+                            }
+                            title="Eliminar clase"
+                            className="px-2 py-1 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition disabled:opacity-50"
+                          >
+                            {eliminandoCodigo === item.codigo ? "..." : "Eliminar"}
+                          </button>
+                        </div>
+                      </div>
+                      <h3 className="font-bold text-base text-[#14284b] group-hover:text-[#7a1c2e] transition">
+                        {item.titulo}
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500">
+                      <span>
+                        {item.slides.length}{" "}
+                        {item.slides.length === 1 ? "slide" : "slides"}
                       </span>
-                      <span className="text-xs text-slate-400">
-                        {new Date(item.creadaEn).toLocaleDateString()}
+                      <span className="font-semibold text-[#14284b] group-hover:text-[#7a1c2e]">
+                        Abrir presentación →
                       </span>
                     </div>
-                    <h3 className="font-bold text-base text-[#14284b] group-hover:text-[#7a1c2e] transition">
-                      {item.titulo}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-2">
-                      Clic para entrar a preguntas y QR →
-                    </p>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -452,7 +519,12 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: PANEL EN VIVO DE LA CLASE SELECCIONADA
+  // VISTA 3: PRESENTACIÓN TIPO SLIDES + QR + RESULTADOS EN VIVO
+  const totalSlides = sala.slides.length;
+  const indiceActual = sala.slideIndex;
+  const tieneAnterior = indiceActual > 0;
+  const tieneSiguiente = indiceActual >= 0 && indiceActual < totalSlides - 1;
+
   return (
     <main className="min-h-screen bg-white text-[#14284b] p-6">
       <div className="max-w-5xl mx-auto space-y-6">
@@ -476,7 +548,83 @@ export default function DocentePage() {
           </div>
         </header>
 
+        {/* BARRA DE CONTROL DE SLIDES SINCRONIZADOS */}
+        <section className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Guion de diapositivas (sincronizado con estudiantes)
+              </span>
+              <h2 className="text-base font-extrabold text-[#14284b]">
+                {totalSlides === 0
+                  ? "Aún no agregaste slides a esta clase"
+                  : `Slide ${indiceActual + 1} de ${totalSlides}`}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!tieneAnterior || cambiandoSlide}
+                onClick={() => handleCambiarSlide(indiceActual - 1)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-[#14284b] hover:bg-slate-100 disabled:opacity-40 transition"
+              >
+                ← Anterior
+              </button>
+              <button
+                type="button"
+                disabled={!tieneSiguiente || cambiandoSlide}
+                onClick={() => handleCambiarSlide(indiceActual + 1)}
+                className="px-5 py-2 rounded-xl bg-[#14284b] text-white text-sm font-bold hover:bg-[#0d1b33] disabled:opacity-40 transition"
+              >
+                Siguiente slide →
+              </button>
+            </div>
+          </div>
+
+          {totalSlides > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {sala.slides.map((item, idx) => {
+                const activo = idx === indiceActual;
+                return (
+                  <div
+                    key={item.id}
+                    className={`inline-flex items-center rounded-xl border text-xs font-semibold transition ${
+                      activo
+                        ? "bg-[#7a1c2e] text-white border-[#7a1c2e] shadow-sm"
+                        : "bg-white text-[#14284b] border-slate-300 hover:border-[#7a1c2e]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={cambiandoSlide}
+                      onClick={() => handleCambiarSlide(idx)}
+                      className="px-3 py-1.5 text-left max-w-[220px] truncate"
+                      title={item.enunciado}
+                    >
+                      <span className="font-extrabold mr-1.5">{idx + 1}.</span>
+                      {item.enunciado}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cambiandoSlide}
+                      onClick={() => handleEliminarSlide(idx)}
+                      title="Quitar este slide"
+                      className={`pr-2.5 pl-1 py-1.5 font-bold hover:opacity-75 ${
+                        activo ? "text-white/80" : "text-slate-400"
+                      }`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         <section className="grid md:grid-cols-2 gap-6">
+          {/* QR Y CÓDIGO */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center justify-center text-center space-y-4">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Código de sala
@@ -512,11 +660,18 @@ export default function DocentePage() {
             </div>
           </div>
 
+          {/* AGREGAR NUEVO SLIDE AL GUION */}
           <form
-            onSubmit={handleLanzar}
+            onSubmit={handleAgregarSlide}
             className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4"
           >
-            <h2 className="text-lg font-bold">Lanzar actividad en vivo</h2>
+            <div>
+              <h2 className="text-lg font-bold">Agregar pregunta (nuevo slide)</h2>
+              <p className="text-xs text-slate-500">
+                Arma todas las preguntas de tu clase aquí y luego avanza entre ellas con Siguiente slide.
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -544,7 +699,7 @@ export default function DocentePage() {
 
             <div>
               <label className="block text-sm font-semibold text-slate-700 mb-1">
-                Pregunta para los estudiantes
+                Pregunta del slide
               </label>
               <input
                 type="text"
@@ -572,9 +727,10 @@ export default function DocentePage() {
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="submit"
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#7a1c2e] text-white text-sm font-bold hover:bg-[#5e1322]"
+                disabled={cambiandoSlide}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#7a1c2e] text-white text-sm font-bold hover:bg-[#5e1322] disabled:opacity-60"
               >
-                Lanzar pregunta
+                + Agregar slide a la clase
               </button>
               {sala.pregunta?.abierta && (
                 <button
@@ -589,6 +745,7 @@ export default function DocentePage() {
           </form>
         </section>
 
+        {/* RESULTADOS EN VIVO DEL SLIDE ACTIVO */}
         <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold">
@@ -609,7 +766,7 @@ export default function DocentePage() {
 
           {!sala.pregunta ? (
             <p className="text-sm text-slate-500">
-              Aún no lanzaste ninguna pregunta en esta clase.
+              Agrega tu primer slide arriba para proyectar la pregunta a los estudiantes.
             </p>
           ) : (
             <>
@@ -669,47 +826,6 @@ export default function DocentePage() {
             </>
           )}
         </section>
-
-        {sala.historialPreguntas.length > 0 && (
-          <section className="bg-slate-50 p-6 rounded-2xl border border-slate-200 space-y-4">
-            <h2 className="text-lg font-bold text-[#14284b]">
-              Preguntas anteriores en esta clase ({sala.historialPreguntas.length})
-            </h2>
-            <div className="space-y-3">
-              {sala.historialPreguntas.map((hist, idx) => (
-                <div
-                  key={hist.id}
-                  className="bg-white p-4 rounded-xl border border-slate-200 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span className="font-bold text-[#7a1c2e]">
-                      Pregunta #{sala.historialPreguntas.length - idx} ·{" "}
-                      {hist.tipo === "nube" ? "Nube de Palabras" : "Opción Múltiple"}
-                    </span>
-                    <span>{hist.respuestas.length} respuestas</span>
-                  </div>
-                  <p className="font-semibold text-sm text-[#14284b]">
-                    {hist.enunciado}
-                  </p>
-                  {hist.respuestas.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {hist.respuestas.map((r) => (
-                        <span
-                          key={r.id}
-                          className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700"
-                        >
-                          {r.valor}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-slate-400">Sin respuestas registradas.</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
       </div>
     </main>
   );
