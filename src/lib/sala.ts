@@ -109,10 +109,11 @@ function extraerSlidesYActiva(
     if (slideIndex < 0 || slideIndex >= slides.length) {
       slideIndex = 0;
     }
-    slides = slides.map((s, idx) =>
-      idx === slideIndex ? { ...s, respuestas: respuestasEnTabla } : s
-    );
     const activa = slides[slideIndex];
+    const respuestasActivas =
+      Array.isArray(activa.respuestas) && activa.respuestas.length > 0
+        ? activa.respuestas
+        : respuestasEnTabla;
     return {
       preguntaActual: {
         id: activa.id,
@@ -182,6 +183,12 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
   const { preguntaActual, slides, slideIndex, historialPreguntas } =
     extraerSlidesYActiva(rawPregunta, respuestas);
 
+  const activaSlide = slides[slideIndex];
+  const respuestasSlide =
+    activaSlide && Array.isArray(activaSlide.respuestas) && activaSlide.respuestas.length > 0
+      ? activaSlide.respuestas
+      : respuestas;
+
   return {
     codigo: String(filaSala.codigo),
     titulo: String(filaSala.titulo ?? `Clase ${filaSala.codigo}`),
@@ -190,7 +197,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
       ? new Date(String(filaSala.creada_en)).getTime()
       : Date.now(),
     pregunta: preguntaActual,
-    respuestas,
+    respuestas: respuestasSlide,
     historialPreguntas,
     slides,
     slideIndex,
@@ -388,18 +395,13 @@ export async function seleccionarSlide(
 
   if (error) return null;
 
-  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
-  if (destino.respuestas.length > 0) {
-    await supabase.from("respuestas").insert(
-      destino.respuestas.map((r) => ({
-        sala_codigo: codigoLimpio,
-        nombre: r.nombre,
-        valor: r.valor,
-      }))
-    );
-  }
-
-  return armarSalaCompleta(codigoLimpio);
+  return {
+    ...actual,
+    pregunta: preguntaActiva,
+    respuestas: destino.respuestas ?? [],
+    slides: slidesConRespaldo,
+    slideIndex: nuevoIndice,
+  };
 }
 
 export async function eliminarSlide(
@@ -415,7 +417,6 @@ export async function eliminarSlide(
   const restantes = actual.slides.filter((_, idx) => idx !== indiceAEliminar);
 
   if (restantes.length === 0) {
-    await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
     const { error } = await supabase
       .from("salas")
       .update({
@@ -450,20 +451,6 @@ export async function eliminarSlide(
     .eq("codigo", codigoLimpio);
 
   if (error) return null;
-
-  if (indiceAEliminar === actual.slideIndex) {
-    await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
-    if (destino.respuestas.length > 0) {
-      await supabase.from("respuestas").insert(
-        destino.respuestas.map((r) => ({
-          sala_codigo: codigoLimpio,
-          nombre: r.nombre,
-          valor: r.valor,
-        }))
-      );
-    }
-  }
-
   return armarSalaCompleta(codigoLimpio);
 }
 
