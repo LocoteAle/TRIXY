@@ -19,7 +19,6 @@ import {
 } from "@/lib/sala";
 
 export default function DocentePage() {
-  // Autenticación
   const [usuario, setUsuario] = useState<User | null>(null);
   const [verificandoAuth, setVerificandoAuth] = useState(true);
   const [modoRegistro, setModoRegistro] = useState(false);
@@ -29,15 +28,13 @@ export default function DocentePage() {
   const [mensajeAuth, setMensajeAuth] = useState("");
   const [enviandoAuth, setEnviandoAuth] = useState(false);
 
-  // Historial de clases
   const [historial, setHistorial] = useState<Sala[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
   const [tituloNuevaClase, setTituloNuevaClase] = useState("");
   const [creandoClase, setCreandoClase] = useState(false);
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
 
-  // Clase activa, presentación y slides
-  // slideVista = -1 significa "Diapositiva inicial de ingreso (QR en grande)"
+  // slideVista = -1 significa diapositiva inicial del QR en grande
   const [sala, setSala] = useState<Sala | null>(null);
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
@@ -74,7 +71,6 @@ export default function DocentePage() {
     };
   }, []);
 
-  // Cargar historial del docente autenticado
   useEffect(() => {
     if (!usuario) return;
     let cancelado = false;
@@ -92,7 +88,6 @@ export default function DocentePage() {
     };
   }, [usuario]);
 
-  // Suscripción Realtime cuando entra a una clase específica
   useEffect(() => {
     if (!sala?.codigo) return;
     const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
@@ -359,7 +354,6 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 1: INICIO DE SESIÓN DEL DOCENTE
   if (!usuario) {
     return (
       <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
@@ -475,7 +469,6 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 2: HISTORIAL ENLISTADO DE CLASES DEL DOCENTE
   if (!sala) {
     return (
       <main className="min-h-screen bg-slate-50/60 text-[#14284b] flex flex-col justify-between">
@@ -609,7 +602,6 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: SALA DE CLASE (CON SLIDE INICIAL DE QR EN PRESENTACIÓN)
   const totalSlides = sala.slides.length;
   const indiceActual = modoPresentacion ? slideVista : sala.slideIndex;
   const esDiapositivaQr = modoPresentacion && indiceActual === -1;
@@ -663,7 +655,6 @@ export default function DocentePage() {
           </div>
         )}
 
-        {/* BARRA SUPERIOR COMPACTA */}
         <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-3.5 rounded-2xl border border-slate-200 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             {!modoPresentacion && (
@@ -725,7 +716,6 @@ export default function DocentePage() {
           </div>
         </header>
 
-        {/* ESCENARIO PRINCIPAL */}
         <section
           className={
             modoPresentacion
@@ -935,7 +925,6 @@ export default function DocentePage() {
           )}
         </section>
 
-        {/* ZONA DE EDICIÓN / CREACIÓN DE SLIDES (SOLO VISIBLE FUERA DE PRESENTACIÓN) */}
         {!modoPresentacion && (
           <section className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -1091,7 +1080,6 @@ export default function DocentePage() {
         )}
       </div>
 
-      {/* MODAL PARA MOSTRAR QR CUANDO SE NECESITE DURANTE UNA PREGUNTA */}
       {mostrarQrModal && (
         <div
           onClick={() => setMostrarQrModal(false)}
