@@ -1081,8 +1081,6 @@ export default function DocentePage() {
     }
   };
 
-  // Normalizamos mayúsculas/minúsculas y espacios para agrupar coincidencias en una sola entrada,
-  // conservando hasta 50 términos visibles (los más recientes externos/grandes, los primeros hacia el centro).
   const { itemsEspiralNube, totalTerminosUnicosNube } = useMemo(() => {
     if (!sala?.pregunta) {
       return { itemsEspiralNube: [], totalTerminosUnicosNube: 0 };
@@ -1544,7 +1542,9 @@ export default function DocentePage() {
       ref={presentacionRef}
       className={
         modoPresentacion
-          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
+          ? esDiapositivaQr
+            ? "fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-3 sm:px-8 sm:py-4 flex flex-col relative"
+            : "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
@@ -1563,7 +1563,9 @@ export default function DocentePage() {
       <div
         className={
           modoPresentacion
-            ? "w-full flex-1 flex flex-col space-y-4 relative z-10"
+            ? esDiapositivaQr
+              ? "w-full flex-1 min-h-0 flex flex-col gap-2.5 relative z-10"
+              : "w-full flex-1 flex flex-col space-y-4 relative z-10"
             : "max-w-7xl mx-auto space-y-4"
         }
       >
@@ -1575,10 +1577,12 @@ export default function DocentePage() {
 
         {/* BARRA SUPERIOR LIMPIA Y SIN CORTES */}
         <header
-          className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border transition ${
+          className={`flex flex-wrap items-center justify-between gap-3 px-4 rounded-2xl border transition shrink-0 ${
             modoPresentacion
-              ? "bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
-              : "bg-white border-slate-200 shadow-2xs"
+              ? esDiapositivaQr
+                ? "py-2 bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
+                : "py-3 bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
+              : "py-3 bg-white border-slate-200 shadow-2xs"
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1789,7 +1793,7 @@ export default function DocentePage() {
         <div
           className={
             modoPresentacion
-              ? "w-full flex-1 flex flex-col"
+              ? "w-full flex-1 min-h-0 flex flex-col"
               : "grid lg:grid-cols-12 gap-4 items-start"
           }
         >
@@ -1797,18 +1801,24 @@ export default function DocentePage() {
           <div
             className={
               modoPresentacion
-                ? "w-full flex-1 flex flex-col"
+                ? "w-full flex-1 min-h-0 flex flex-col"
                 : "lg:col-span-7 flex flex-col gap-3.5"
             }
           >
             <section
               className={
                 modoPresentacion
-                  ? "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-sm space-y-6 flex-1 flex flex-col"
+                  ? esDiapositivaQr
+                    ? "bg-white/90 backdrop-blur-md px-5 py-3.5 sm:px-8 sm:py-4 rounded-3xl border border-white shadow-sm space-y-2.5 flex-1 min-h-0 flex flex-col"
+                    : "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-sm space-y-6 flex-1 flex flex-col"
                   : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
               }
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 shrink-0 ${
+                  esDiapositivaQr ? "pb-2" : "pb-3"
+                }`}
+              >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
                     {esDiapositivaQr
@@ -2022,35 +2032,35 @@ export default function DocentePage() {
               </div>
 
               {esDiapositivaQr ? (
-                <div className="py-6 flex-1 flex flex-col items-center justify-center text-center gap-5">
-                  <div className="space-y-1">
-                    <p className="text-sm font-extrabold uppercase tracking-widest text-[#7a1c2e]">
+                <div className="py-1 flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-2.5">
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-extrabold uppercase tracking-widest text-[#7a1c2e]">
                       ¡Súmate a la clase en vivo!
                     </p>
-                    <div className="text-5xl sm:text-7xl font-black tracking-widest text-[#14284b]">
+                    <div className="text-4xl sm:text-6xl font-black tracking-widest text-[#14284b] leading-none">
                       {sala.codigo}
                     </div>
                   </div>
 
                   {qrUrl && (
-                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-[#7a1c2e]/20 p-4 bg-white shadow-sm">
+                    <div className="relative inline-flex items-center justify-center rounded-2xl border-2 border-[#7a1c2e]/20 p-2.5 bg-white shadow-sm">
                       <img
                         src={qrUrl}
                         alt={`QR de la sala ${sala.codigo}`}
-                        className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl block"
+                        className="w-40 h-40 sm:w-48 sm:h-48 lg:w-52 lg:h-52 rounded-xl block"
                       />
-                      <div className="w-12 h-12 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
+                      <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
                         <img
                           src="/trixy-qr.jpg"
                           alt="Símbolo TRIXY MENTOR"
-                          className="w-8 h-8 object-contain mix-blend-multiply"
+                          className="w-7 h-7 object-contain mix-blend-multiply"
                         />
                       </div>
                     </div>
                   )}
 
-                  <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
                     {sala.participantesConectados}{" "}
                     {sala.participantesConectados === 1
                       ? "estudiante conectado"
@@ -2440,7 +2450,11 @@ export default function DocentePage() {
 
             {/* MARCA DISCRETA EN PRESENTACIÓN */}
             {modoPresentacion && (
-              <div className="flex items-center justify-between gap-4 px-2 pt-1 text-slate-500 select-none">
+              <div
+                className={`flex items-center justify-between gap-4 px-2 text-slate-500 select-none shrink-0 ${
+                  esDiapositivaQr ? "pt-0" : "pt-1"
+                }`}
+              >
                 <div className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-xs border border-white/90 px-3.5 py-1.5 rounded-full shadow-2xs opacity-85 hover:opacity-100 transition">
                   <img
                     src="/logo-trixy.png"
