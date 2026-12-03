@@ -107,8 +107,10 @@ export default function DocentePage() {
     crearEleccionesIniciales(false)
   );
   const [configNueva, setConfigNueva] = useState<ConfigPregunta>(CONFIG_DEFECTO);
-  const [modoMetricasNueva, setModoMetricasNueva] = useState<ModoMetricas>("ambos");
-  const [modoMetricasVista, setModoMetricasVista] = useState<ModoMetricas>("ambos");
+  const [modoMetricasNueva, setModoMetricasNueva] = useState<ModoMetricas>("porcentaje");
+  const [modoMetricasVista, setModoMetricasVista] = useState<ModoMetricas>("porcentaje");
+  const [visualizacionVista, setVisualizacionVista] =
+    useState<TipoVisualizacion>("barras");
   const [revelarTest, setRevelarTest] = useState(false);
   const [guardandoSlide, setGuardandoSlide] = useState(false);
   const [reseteando, setReseteando] = useState(false);
@@ -285,9 +287,15 @@ export default function DocentePage() {
     if (guardada === "ambos" || guardada === "conteo" || guardada === "porcentaje") {
       setModoMetricasVista(guardada);
     } else {
-      setModoMetricasVista("ambos");
+      setModoMetricasVista("porcentaje");
     }
-  }, [sala?.pregunta?.id, sala?.slideIndex]);
+
+    if (sala?.pregunta?.tipo === "nube") {
+      setVisualizacionVista("nube");
+    } else {
+      setVisualizacionVista(sala?.pregunta?.config?.visualizacion ?? "barras");
+    }
+  }, [sala?.pregunta?.id, sala?.pregunta?.tipo, sala?.pregunta?.config?.visualizacion, sala?.slideIndex]);
 
   const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
     setTipo(nuevoTipo);
@@ -832,7 +840,9 @@ export default function DocentePage() {
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
-        (item) => item.opcion.toLowerCase() === limpiarTextoVisible(r.valor.trim()).toLowerCase()
+        (item) =>
+          item.opcion.toLowerCase() ===
+          limpiarTextoVisible(r.valor.trim()).toLowerCase()
       );
       if (hallado) {
         hallado.votos += 1;
@@ -1141,11 +1151,8 @@ export default function DocentePage() {
   const mostrarSolucionTest =
     tieneClaveCorrecta && (revelarTest || !sala.pregunta?.abierta);
   const visualizacionActiva: TipoVisualizacion =
-    sala.pregunta?.tipo === "nube"
-      ? "nube"
-      : sala.pregunta?.config?.visualizacion ?? "barras";
+    sala.pregunta?.tipo === "nube" ? "nube" : visualizacionVista;
 
-  // Cálculo de segmentos SVG para gráfico de donut
   const radioDonut = modoPresentacion ? 104 : 74;
   const grosorDonut = modoPresentacion ? 30 : 24;
   const viewBoxDonut = modoPresentacion ? "0 0 256 256" : "0 0 192 192";
@@ -1155,19 +1162,6 @@ export default function DocentePage() {
 
   const renderMetrica = (votos: number, pct: number) => {
     const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
-    if (modoMetricasVista === "conteo") {
-      return (
-        <span
-          className={
-            modoPresentacion
-              ? "text-lg font-black text-[#14284b] shrink-0"
-              : "text-xs font-black text-[#14284b] shrink-0"
-          }
-        >
-          {etiquetaVotos}
-        </span>
-      );
-    }
     if (modoMetricasVista === "porcentaje") {
       return (
         <span
@@ -1181,6 +1175,19 @@ export default function DocentePage() {
         </span>
       );
     }
+    if (modoMetricasVista === "conteo") {
+      return (
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg font-black text-[#14284b] shrink-0"
+              : "text-xs font-black text-[#14284b] shrink-0"
+          }
+        >
+          {etiquetaVotos}
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-baseline gap-1.5 shrink-0">
         <span
@@ -1190,7 +1197,7 @@ export default function DocentePage() {
               : "text-xs font-black text-[#14284b]"
           }
         >
-          {etiquetaVotos}
+          {pct}%
         </span>
         <span
           className={
@@ -1199,7 +1206,7 @@ export default function DocentePage() {
               : "text-[11px] font-bold text-slate-500"
           }
         >
-          · {pct}%
+          · {etiquetaVotos}
         </span>
       </span>
     );
@@ -1280,7 +1287,7 @@ export default function DocentePage() {
           </div>
         </header>
 
-        {/* RIEL SUPERIOR DE PREGUNTAS: ACCESO INMEDIATO SIN IR HASTA ABAJO */}
+        {/* RIEL SUPERIOR DE PREGUNTAS */}
         {!modoPresentacion && (
           <section
             aria-label="Preguntas de la clase"
@@ -1391,7 +1398,6 @@ export default function DocentePage() {
                   : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
               }
             >
-              {/* CABECERA DE ESTADO Y CONTROLES DE LA PREGUNTA */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
@@ -1423,13 +1429,101 @@ export default function DocentePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {/* CAMBIAR ESTILO DE GRÁFICA EN VIVO SOBRE PREGUNTA YA CREADA */}
+                  {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
+                    <div
+                      role="group"
+                      aria-label="Estilo de gráfica"
+                      className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("donut")}
+                        title="Gráfico Donut"
+                        aria-label="Gráfico Donut"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "donut"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="12" cy="12" r="7.5" />
+                          <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("barras")}
+                        title="Gráfico de Barras"
+                        aria-label="Gráfico de Barras"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "barras"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="4" y="10" width="3.5" height="9" rx="1" />
+                          <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
+                          <rect x="16.5" y="13" width="3.5" height="6" rx="1" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("nube")}
+                        title="Nube de palabras"
+                        aria-label="Nube de palabras"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "nube"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
+                          <path d="M9.5 14h5" />
+                        </svg>
+                      </button>
+                    </div>
+                  )}
+
                   {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
                     <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
                       {(
                         [
-                          { id: "ambos", label: "Ambos" },
-                          { id: "conteo", label: "#" },
                           { id: "porcentaje", label: "%" },
+                          { id: "conteo", label: "#" },
+                          { id: "ambos", label: "Ambos" },
                         ] as const
                       ).map((m) => (
                         <button
@@ -1622,7 +1716,7 @@ export default function DocentePage() {
                                     ? `${pct}%`
                                     : modoMetricasVista === "conteo"
                                     ? item.votos
-                                    : `${item.votos} (${pct}%)`}
+                                    : `${pct}% (${item.votos})`}
                                 </span>
                               </span>
                             );
@@ -2162,34 +2256,96 @@ export default function DocentePage() {
                         Visualización
                       </span>
                       <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: "barras", label: "Barras" },
-                            { id: "donut", label: "Donut" },
-                            { id: "nube", label: "Nube" },
-                          ] as const
-                        ).map((vis) => {
-                          const activa = configNueva.visualizacion === vis.id;
-                          return (
-                            <button
-                              key={vis.id}
-                              type="button"
-                              onClick={() =>
-                                setConfigNueva((prev) => ({
-                                  ...prev,
-                                  visualizacion: vis.id,
-                                }))
-                              }
-                              className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
-                                activa
-                                  ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                                  : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                              }`}
-                            >
-                              {vis.label}
-                            </button>
-                          );
-                        })}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "barras",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "barras"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <rect x="4" y="10" width="3.5" height="9" rx="1" />
+                            <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
+                            <rect x="16.5" y="13" width="3.5" height="6" rx="1" />
+                          </svg>
+                          <span>Barras</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "donut",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "donut"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <circle cx="12" cy="12" r="7.5" />
+                            <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
+                          </svg>
+                          <span>Donut</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "nube",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "nube"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
+                            <path d="M9.5 14h5" />
+                          </svg>
+                          <span>Nube</span>
+                        </button>
                       </div>
                     </div>
 
@@ -2200,9 +2356,9 @@ export default function DocentePage() {
                       <div className="grid grid-cols-3 gap-1.5">
                         {(
                           [
-                            { id: "ambos", label: "Ambos" },
-                            { id: "conteo", label: "Conteo" },
                             { id: "porcentaje", label: "%" },
+                            { id: "conteo", label: "Conteo" },
+                            { id: "ambos", label: "Ambos" },
                           ] as const
                         ).map((m) => {
                           const activo = modoMetricasNueva === m.id;
