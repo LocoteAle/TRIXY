@@ -157,12 +157,20 @@ function deserializarValorDB(rawValor: string): {
   return { valor: rawValor.trim() };
 }
 
-function clonarRespuestas(lista: unknown, slideId: string): Respuesta[] {
+function clonarRespuestasDeSlide(lista: unknown, slideId: string): Respuesta[] {
   if (!Array.isArray(lista)) return [];
-  return lista.map((r) => {
-    const item = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
-    return {
-      id: String(item.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+  const limpias: Respuesta[] = [];
+
+  for (const r of lista) {
+    const item =
+      r && typeof r === "object" ? (r as Record<string, unknown>) : {};
+    const sid = typeof item.slideId === "string" ? item.slideId : slideId;
+    if (sid !== slideId) continue;
+
+    limpias.push({
+      id: String(
+        item.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      ),
       nombre: String(item.nombre ?? "Estudiante"),
       valor: String(item.valor ?? ""),
       valores: Array.isArray(item.valores)
@@ -173,9 +181,11 @@ function clonarRespuestas(lista: unknown, slideId: string): Respuesta[] {
           ? item.comentario
           : undefined,
       ts: typeof item.ts === "number" ? item.ts : Date.now(),
-      slideId: String(item.slideId ?? slideId),
-    };
-  });
+      slideId,
+    });
+  }
+
+  return limpias;
 }
 
 function extraerSlidesYActiva(
@@ -216,7 +226,7 @@ function extraerSlidesYActiva(
             : [],
           config: normalizarConfig(s.config, sTipo),
           abierta: s.abierta !== false,
-          respuestas: clonarRespuestas(s.respuestas, sId),
+          respuestas: clonarRespuestasDeSlide(s.respuestas, sId),
           reseteadaEn:
             typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
         };
@@ -357,7 +367,9 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
   } = extraerSlidesYActiva(rawPregunta, respuestasTabla);
 
   const activaSlide = slides[slideIndex];
-  const respuestasActivas = activaSlide ? activaSlide.respuestas ?? [] : [];
+  const respuestasActivas = activaSlide
+    ? clonarRespuestasDeSlide(activaSlide.respuestas, activaSlide.id)
+    : [];
 
   return {
     codigo: String(filaSala.codigo),
@@ -725,12 +737,9 @@ export async function editarSlideSala(
   const configNormalizada = normalizarConfig(datos.config, datos.tipo);
 
   const slidesActualizados = actual.slides.map((s, idx) => {
-    const respuestasBase =
-      idx === actual.slideIndex && actual.respuestas.length > 0
-        ? actual.respuestas
-        : s.respuestas ?? [];
+    const respuestasPropias = clonarRespuestasDeSlide(s.respuestas, s.id);
     if (idx !== indiceAEditar) {
-      return { ...s, respuestas: respuestasBase };
+      return { ...s, respuestas: respuestasPropias };
     }
     return {
       ...s,
@@ -739,7 +748,7 @@ export async function editarSlideSala(
       opciones: tieneOpciones ? datos.opciones : [],
       opcionesCorrectas: datos.tipo === "test" ? datos.opcionesCorrectas : [],
       config: configNormalizada,
-      respuestas: respuestasBase,
+      respuestas: respuestasPropias,
     };
   });
 
@@ -801,10 +810,19 @@ export async function seleccionarSlide(
   const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const slidesConRespaldo = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex ? { ...s, respuestas: actual.respuestas } : s
+    idx === actual.slideIndex
+      ? {
+          ...s,
+          respuestas: clonarRespuestasDeSlide(actual.respuestas, s.id),
+        }
+      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
   );
 
   const destino = slidesConRespaldo[nuevoIndice];
+  const respuestasDestino = clonarRespuestasDeSlide(
+    destino.respuestas,
+    destino.id
+  );
 
   const preguntaActiva: PreguntaActiva = {
     id: destino.id,
@@ -836,7 +854,7 @@ export async function seleccionarSlide(
   return {
     ...actual,
     pregunta: preguntaActiva,
-    respuestas: destino.respuestas ?? [],
+    respuestas: respuestasDestino,
     slides: slidesConRespaldo,
     slideIndex: nuevoIndice,
     esperandoQr: false,
@@ -956,8 +974,12 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
 
   const slidesActualizados = actual.slides.map((s, idx) =>
     idx === actual.slideIndex
-      ? { ...s, abierta: false, respuestas: actual.respuestas }
-      : s
+      ? {
+          ...s,
+          abierta: false,
+          respuestas: clonarRespuestasDeSlide(actual.respuestas, s.id),
+        }
+      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
   );
 
   const { error } = await supabase
@@ -1003,7 +1025,7 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
   const slidesReseteados = actual.slides.map((s, idx) =>
     idx === actual.slideIndex
       ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
-      : s
+      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
   );
 
   const { error } = await supabase
@@ -1089,13 +1111,16 @@ export async function enviarRespuesta(
     });
   }
 
-  const respuestasDelSlide = [
-    ...(slideActiva?.respuestas ?? actual.respuestas),
-    ...nuevasRespuestas,
-  ];
+  const baseSlide = clonarRespuestasDeSlide(
+    slideActiva?.respuestas ?? actual.respuestas,
+    slideIdActual
+  );
+  const respuestasDelSlide = [...baseSlide, ...nuevasRespuestas];
 
   const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex ? { ...s, respuestas: respuestasDelSlide } : s
+    idx === actual.slideIndex
+      ? { ...s, respuestas: respuestasDelSlide }
+      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
   );
 
   const { error } = await supabase
