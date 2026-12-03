@@ -19,6 +19,7 @@ import {
   suscribirSala,
   type ConfigPregunta,
   type Sala,
+  type SlidePregunta,
   type TipoPregunta,
   type TipoVisualizacion,
 } from "@/lib/sala";
@@ -119,6 +120,7 @@ export default function DocentePage() {
   const [sala, setSala] = useState<Sala | null>(null);
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
+  const [indiceEditando, setIndiceEditando] = useState<number | null>(null);
   const [tipo, setTipo] = useState<TipoPregunta>("opcion");
   const [enunciado, setEnunciado] = useState("");
   const [objetivoVoz, setObjetivoVoz] = useState<string | null>(null);
@@ -164,6 +166,76 @@ export default function DocentePage() {
       detenerDictado();
     };
   }, [detenerDictado]);
+
+  const limpiarFormularioPregunta = useCallback(
+    (tipoPorDefecto: TipoPregunta = "opcion") => {
+      detenerDictado();
+      setIndiceEditando(null);
+      setTipo(tipoPorDefecto);
+      setEnunciado("");
+      setAvisoVoz("");
+      setElecciones(crearEleccionesIniciales(tipoPorDefecto === "test"));
+      setConfigNueva({
+        ...CONFIG_DEFECTO,
+        visualizacion: tipoPorDefecto === "nube" ? "nube" : "barras",
+        respuestasMultiples: false,
+      });
+      setModoMetricasNueva("porcentaje");
+    },
+    [detenerDictado]
+  );
+
+  const iniciarEdicionSlide = useCallback(
+    (indice: number) => {
+      if (!sala || indice < 0 || indice >= sala.slides.length) return;
+      const target = sala.slides[indice];
+      detenerDictado();
+      setAvisoSala("");
+      setAvisoVoz("");
+      setIndiceEditando(indice);
+      setTipo(target.tipo);
+      setEnunciado(target.enunciado);
+
+      const correctasSet = new Set(
+        (target.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+      );
+
+      if (target.tipo === "nube") {
+        setElecciones(crearEleccionesIniciales(false));
+      } else if (target.opciones && target.opciones.length > 0) {
+        setElecciones(
+          target.opciones.map((op, i) => ({
+            id: `el-edit-${i}-${Date.now()}`,
+            texto: op,
+            correcta: correctasSet.has(op.trim().toLowerCase()),
+          }))
+        );
+      } else {
+        setElecciones(crearEleccionesIniciales(target.tipo === "test"));
+      }
+
+      const cfg = (target.config ?? CONFIG_DEFECTO) as ConfigPregunta & {
+        modoMetricas?: ModoMetricas;
+      };
+      setConfigNueva({
+        visualizacion:
+          target.tipo === "nube" ? "nube" : cfg.visualizacion ?? "barras",
+        respuestasMultiples:
+          target.tipo === "nube" ? false : Boolean(cfg.respuestasMultiples),
+        permitirComentarios: Boolean(cfg.permitirComentarios),
+      });
+      if (
+        cfg.modoMetricas === "ambos" ||
+        cfg.modoMetricas === "conteo" ||
+        cfg.modoMetricas === "porcentaje"
+      ) {
+        setModoMetricasNueva(cfg.modoMetricas);
+      } else {
+        setModoMetricasNueva("porcentaje");
+      }
+    },
+    [sala, detenerDictado]
+  );
 
   const iniciarDictadoEnObjetivo = useCallback(
     (objetivo: string, textoActual: string) => {
@@ -276,6 +348,7 @@ export default function DocentePage() {
         setSala(null);
         setHistorial([]);
         setModoPresentacion(false);
+        setIndiceEditando(null);
       }
     });
 
@@ -358,7 +431,7 @@ export default function DocentePage() {
     setElecciones((prev) =>
       prev.map((el, idx) => ({
         ...el,
-        correcta: nuevoTipo === "test" ? idx === 0 : false,
+        correcta: nuevoTipo === "test" ? idx === 0 : el.correcta,
       }))
     );
     setConfigNueva((prev) => ({
@@ -370,6 +443,7 @@ export default function DocentePage() {
 
   const activarPresentacion = useCallback(() => {
     detenerDictado();
+    setIndiceEditando(null);
     setAvisoSala("");
     setMostrarQrModal(false);
     setModoPresentacion(true);
@@ -406,6 +480,7 @@ export default function DocentePage() {
 
   const salirDeClase = useCallback(() => {
     detenerDictado();
+    setIndiceEditando(null);
     setMostrarQrModal(false);
     setModoPresentacion(false);
     setAvisoSala("");
@@ -499,6 +574,7 @@ export default function DocentePage() {
 
   const handleEditarClase = async (codigo: string) => {
     setAvisoSala("");
+    setIndiceEditando(null);
     setAbriendoCodigo(codigo);
     try {
       const completa = await leerSala(codigo);
@@ -517,6 +593,7 @@ export default function DocentePage() {
 
   const handleComenzarClase = async (codigo: string) => {
     setAvisoSala("");
+    setIndiceEditando(null);
     setAbriendoCodigo(codigo);
 
     if (typeof document !== "undefined" && !document.fullscreenElement) {
@@ -586,7 +663,7 @@ export default function DocentePage() {
     });
   };
 
-  const handleAgregarSlide = async (e: React.FormEvent) => {
+  const handleGuardarPregunta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sala || !enunciado.trim()) return;
 
@@ -617,15 +694,82 @@ export default function DocentePage() {
     setAvisoSala("");
     setAvisoVoz("");
     setGuardandoSlide(true);
-    try {
-      const configConMetricas = {
-        ...configNueva,
-        visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
-        respuestasMultiples:
-          tipo === "nube" ? false : configNueva.respuestasMultiples,
-        modoMetricas: modoMetricasNueva,
-      } as ConfigPregunta;
 
+    const configConMetricas = {
+      ...configNueva,
+      visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
+      respuestasMultiples:
+        tipo === "nube" ? false : configNueva.respuestasMultiples,
+      modoMetricas: modoMetricasNueva,
+    } as ConfigPregunta;
+
+    try {
+      // MODO EDICIÓN DE PREGUNTA EXISTENTE
+      if (
+        indiceEditando !== null &&
+        indiceEditando >= 0 &&
+        indiceEditando < sala.slides.length
+      ) {
+        const slideOriginal = sala.slides[indiceEditando];
+        const slideEditado: SlidePregunta = {
+          ...slideOriginal,
+          tipo,
+          enunciado: enunciado.trim(),
+          opciones: esCerrada ? opcionesLimpias : [],
+          opcionesCorrectas: esCerrada ? correctasLimpias : [],
+          config: configConMetricas,
+        };
+
+        const nuevosSlides = sala.slides.map((s, idx) =>
+          idx === indiceEditando ? slideEditado : s
+        );
+
+        const esActiva = sala.slideIndex === indiceEditando;
+        const nuevaPreguntaActiva = esActiva
+          ? {
+              ...(sala.pregunta ?? {
+                id: slideEditado.id,
+                abierta: slideEditado.abierta,
+                reseteadaEn: slideEditado.reseteadaEn,
+              }),
+              id: slideEditado.id,
+              tipo: slideEditado.tipo,
+              enunciado: slideEditado.enunciado,
+              opciones: slideEditado.opciones,
+              opcionesCorrectas: slideEditado.opcionesCorrectas ?? [],
+              config: slideEditado.config ?? CONFIG_DEFECTO,
+            }
+          : sala.pregunta;
+
+        bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+
+        const salaOptimista: Sala = {
+          ...sala,
+          slides: nuevosSlides,
+          pregunta: nuevaPreguntaActiva,
+        };
+        setSala(salaOptimista);
+        setHistorial((prev) =>
+          prev.map((h) => (h.codigo === sala.codigo ? salaOptimista : h))
+        );
+
+        const { error } = await supabase
+          .from("salas")
+          .update({
+            slides: nuevosSlides,
+            pregunta: nuevaPreguntaActiva,
+          })
+          .eq("codigo", sala.codigo);
+
+        if (error) {
+          setAvisoSala("No se pudieron guardar los cambios en la pregunta.");
+        } else {
+          limpiarFormularioPregunta(tipo);
+        }
+        return;
+      }
+
+      // MODO CREACIÓN DE NUEVA PREGUNTA
       const actualizada = await agregarSlide(
         sala.codigo,
         tipo,
@@ -637,8 +781,7 @@ export default function DocentePage() {
       if (actualizada) {
         setSala(actualizada);
         setSlideVista(actualizada.slideIndex >= 0 ? actualizada.slideIndex : 0);
-        setEnunciado("");
-        setElecciones(crearEleccionesIniciales(tipo === "test"));
+        limpiarFormularioPregunta(tipo);
         setHistorial((prev) =>
           prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
         );
@@ -708,6 +851,7 @@ export default function DocentePage() {
     (nuevoIndice: number) => {
       if (!sala || nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
       detenerDictado();
+      setIndiceEditando(null);
       setAvisoSala("");
       setMostrarQrModal(false);
       setSlideVista(nuevoIndice);
@@ -759,6 +903,11 @@ export default function DocentePage() {
           setMostrarQrModal(false);
           return;
         }
+        if (indiceEditando !== null) {
+          e.preventDefault();
+          limpiarFormularioPregunta();
+          return;
+        }
         if (modoPresentacion) {
           e.preventDefault();
           salirPresentacion();
@@ -794,6 +943,8 @@ export default function DocentePage() {
   }, [
     sala,
     mostrarQrModal,
+    indiceEditando,
+    limpiarFormularioPregunta,
     modoPresentacion,
     salirPresentacion,
     salirDeClase,
@@ -804,6 +955,11 @@ export default function DocentePage() {
   const handleEliminarSlide = async (indice: number) => {
     if (!sala || guardandoSlide) return;
     setAvisoSala("");
+    if (indiceEditando === indice) {
+      limpiarFormularioPregunta();
+    } else if (indiceEditando !== null && indiceEditando > indice) {
+      setIndiceEditando(indiceEditando - 1);
+    }
     setGuardandoSlide(true);
     try {
       const actualizada = await eliminarSlide(sala.codigo, indice);
@@ -1211,6 +1367,7 @@ export default function DocentePage() {
     tieneClaveCorrecta && (revelarTest || !sala.pregunta?.abierta);
   const visualizacionActiva: TipoVisualizacion =
     sala.pregunta?.tipo === "nube" ? "nube" : visualizacionVista;
+  const estaEditando = indiceEditando !== null;
 
   const radioDonut = modoPresentacion ? 104 : 74;
   const grosorDonut = modoPresentacion ? 30 : 24;
@@ -1357,7 +1514,7 @@ export default function DocentePage() {
                 Preguntas de la clase ({totalSlides})
               </span>
               <span className="text-[11px] text-slate-400 hidden sm:inline">
-                Selecciona una pregunta para verla o proyectarla al instante
+                Selecciona una pregunta para verla, editarla o proyectarla al instante
               </span>
             </div>
 
@@ -1369,6 +1526,7 @@ export default function DocentePage() {
               <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
                 {sala.slides.map((item, idx) => {
                   const activa = idx === sala.slideIndex;
+                  const editandoEsta = idx === indiceEditando;
                   const etiquetaTipo =
                     item.tipo === "nube"
                       ? "Nube"
@@ -1378,8 +1536,10 @@ export default function DocentePage() {
                   return (
                     <div
                       key={item.id}
-                      className={`group flex items-center gap-2 rounded-xl border px-3 py-2 min-w-[210px] max-w-[270px] shrink-0 transition ${
-                        activa
+                      className={`group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 min-w-[225px] max-w-[285px] shrink-0 transition ${
+                        editandoEsta
+                          ? "bg-amber-50/90 border-amber-400 shadow-2xs"
+                          : activa
                           ? "bg-[#7a1c2e]/8 border-[#7a1c2e] shadow-2xs"
                           : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/80"
                       }`}
@@ -1387,7 +1547,7 @@ export default function DocentePage() {
                       <button
                         type="button"
                         onClick={() => cambiarSlideInstantaneo(idx)}
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left"
                       >
                         <span
                           className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
@@ -1406,6 +1566,19 @@ export default function DocentePage() {
                             {etiquetaTipo} · {(item.respuestas ?? []).length} resp.
                           </p>
                         </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => iniciarEdicionSlide(idx)}
+                        title="Editar esta pregunta"
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition shrink-0 ${
+                          editandoEsta
+                            ? "bg-amber-500 text-white border-amber-500"
+                            : "bg-white border-slate-200 text-slate-600 hover:text-[#14284b] hover:bg-slate-100"
+                        }`}
+                      >
+                        Editar
                       </button>
 
                       <button
@@ -1434,7 +1607,7 @@ export default function DocentePage() {
           </section>
         )}
 
-        {/* ZONA PRINCIPAL: ESCENARIO IZQUIERDO + CREADOR DERECHO */}
+        {/* ZONA PRINCIPAL: ESCENARIO IZQUIERDO + CREADOR/EDITOR DERECHO */}
         <div
           className={
             modoPresentacion
@@ -1488,6 +1661,19 @@ export default function DocentePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {!esDiapositivaQr &&
+                    sala.pregunta &&
+                    sala.slideIndex >= 0 &&
+                    sala.slideIndex < sala.slides.length && (
+                      <button
+                        type="button"
+                        onClick={() => iniciarEdicionSlide(sala.slideIndex)}
+                        className="px-2.5 py-1 rounded-xl border border-slate-300 bg-white text-[#14284b] text-[11px] font-bold hover:bg-slate-100 transition"
+                      >
+                        Editar pregunta
+                      </button>
+                    )}
+
                   {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
                     <div
                       role="group"
@@ -2033,19 +2219,37 @@ export default function DocentePage() {
             )}
           </div>
 
-          {/* COLUMNA DERECHA: CREAR NUEVA PREGUNTA */}
+          {/* COLUMNA DERECHA: CREAR O EDITAR PREGUNTA */}
           {!modoPresentacion && (
             <form
-              onSubmit={handleAgregarSlide}
-              className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4"
+              onSubmit={handleGuardarPregunta}
+              className={`lg:col-span-5 bg-white p-5 rounded-2xl border shadow-2xs space-y-4 transition ${
+                estaEditando ? "border-amber-400 ring-2 ring-amber-200/60" : "border-slate-200"
+              }`}
             >
-              <div>
-                <h2 className="text-base font-extrabold text-[#14284b]">
-                  Nueva pregunta
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Dicta o escribe tu enunciado y respuestas, luego elige cómo verlas.
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#14284b]">
+                    {estaEditando
+                      ? `Editar pregunta #${indiceEditando + 1}`
+                      : "Nueva pregunta"}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {estaEditando
+                      ? "Modifica el texto u opciones; se conservan las respuestas actuales."
+                      : "Dicta o escribe tu enunciado y respuestas, luego elige cómo verlas."}
+                  </p>
+                </div>
+
+                {estaEditando && (
+                  <button
+                    type="button"
+                    onClick={() => limpiarFormularioPregunta()}
+                    className="px-2.5 py-1 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 shrink-0"
+                  >
+                    Cancelar
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-1.5">
@@ -2524,9 +2728,17 @@ export default function DocentePage() {
               <button
                 type="submit"
                 disabled={guardandoSlide}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#7a1c2e] text-white text-sm font-bold hover:bg-[#5e1322] transition disabled:opacity-60"
+                className={`w-full py-2.5 px-4 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 ${
+                  estaEditando
+                    ? "bg-[#14284b] hover:bg-[#0d1b33]"
+                    : "bg-[#7a1c2e] hover:bg-[#5e1322]"
+                }`}
               >
-                {guardandoSlide ? "Guardando..." : "+ Agregar pregunta"}
+                {guardandoSlide
+                  ? "Guardando..."
+                  : estaEditando
+                  ? "Guardar cambios"
+                  : "+ Agregar pregunta"}
               </button>
             </form>
           )}
