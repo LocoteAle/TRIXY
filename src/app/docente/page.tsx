@@ -15,6 +15,7 @@ import {
   establecerEstadoQrSala,
   leerSala,
   listarSalasDocente,
+  reordenarSlides,
   resetearRespuestas,
   seleccionarSlide,
   suscribirSala,
@@ -121,6 +122,8 @@ export default function DocentePage() {
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
   const [indiceEditando, setIndiceEditando] = useState<number | null>(null);
+  const [indiceArrastrando, setIndiceArrastrando] = useState<number | null>(null);
+  const [indiceDestinoArrastre, setIndiceDestinoArrastre] = useState<number | null>(null);
   const [tipo, setTipo] = useState<TipoPregunta>("opcion");
   const [enunciado, setEnunciado] = useState("");
   const [objetivoVoz, setObjetivoVoz] = useState<string | null>(null);
@@ -834,6 +837,74 @@ export default function DocentePage() {
     [sala, cambiarSlideInstantaneo, detenerDictado]
   );
 
+  const ejecutarReordenamiento = useCallback(
+    (origenIdx: number, destinoIdx: number) => {
+      if (!sala) return;
+      const total = sala.slides.length;
+      if (
+        origenIdx < 0 ||
+        origenIdx >= total ||
+        destinoIdx < 0 ||
+        destinoIdx >= total ||
+        origenIdx === destinoIdx
+      ) {
+        return;
+      }
+
+      setAvisoSala("");
+      setIndiceEditando(null);
+      bloqueoRealtimeHastaRef.current = Date.now() + 2200;
+
+      const copia = [...sala.slides];
+      const [movida] = copia.splice(origenIdx, 1);
+      copia.splice(destinoIdx, 0, movida);
+
+      let nuevoIndiceActivo = sala.slideIndex;
+      if (sala.slideIndex === origenIdx) {
+        nuevoIndiceActivo = destinoIdx;
+      } else if (origenIdx < sala.slideIndex && destinoIdx >= sala.slideIndex) {
+        nuevoIndiceActivo = sala.slideIndex - 1;
+      } else if (origenIdx > sala.slideIndex && destinoIdx <= sala.slideIndex) {
+        nuevoIndiceActivo = sala.slideIndex + 1;
+      }
+
+      const activa = copia[nuevoIndiceActivo];
+      setSlideVista(nuevoIndiceActivo);
+      setSala((prev) =>
+        prev
+          ? {
+              ...prev,
+              slides: copia,
+              slideIndex: nuevoIndiceActivo,
+              pregunta: activa
+                ? {
+                    id: activa.id,
+                    tipo: activa.tipo,
+                    enunciado: activa.enunciado,
+                    opciones: activa.opciones,
+                    opcionesCorrectas: activa.opcionesCorrectas ?? [],
+                    config: activa.config ?? CONFIG_DEFECTO,
+                    abierta: activa.abierta,
+                    reseteadaEn: activa.reseteadaEn,
+                  }
+                : null,
+              respuestas: activa?.respuestas ?? [],
+            }
+          : prev
+      );
+
+      void reordenarSlides(sala.codigo, origenIdx, destinoIdx).then((actualizada) => {
+        if (actualizada) {
+          setSala(actualizada);
+          setHistorial((prev) =>
+            prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
+          );
+        }
+      });
+    },
+    [sala]
+  );
+
   const totalSlides = sala?.slides.length ?? 0;
   const indiceActual = sala ? (modoPresentacion ? slideVista : sala.slideIndex) : -1;
 
@@ -1473,7 +1544,7 @@ export default function DocentePage() {
           </div>
         </header>
 
-        {/* RIEL SUPERIOR DE PREGUNTAS */}
+        {/* RIEL SUPERIOR DE PREGUNTAS (CON ARRASTRE PARA REORDENAR) */}
         {!modoPresentacion && (
           <section
             aria-label="Preguntas de la clase"
@@ -1484,7 +1555,7 @@ export default function DocentePage() {
                 Preguntas de la clase ({totalSlides})
               </span>
               <span className="text-[11px] text-slate-400 hidden sm:inline">
-                Selecciona una pregunta para verla, editarla o proyectarla al instante
+                Arrastra desde ⋮⋮ hacia los lados para cambiar el orden · Clic para ver o proyectar
               </span>
             </div>
 
@@ -1497,23 +1568,72 @@ export default function DocentePage() {
                 {sala.slides.map((item, idx) => {
                   const activa = idx === sala.slideIndex;
                   const editandoEsta = idx === indiceEditando;
+                  const arrastrandoEsta = idx === indiceArrastrando;
+                  const destinoEste =
+                    idx === indiceDestinoArrastre &&
+                    indiceArrastrando !== null &&
+                    indiceArrastrando !== idx;
                   const etiquetaTipo =
                     item.tipo === "nube"
                       ? "Nube"
                       : item.tipo === "test"
                       ? "Test"
                       : "Encuesta";
+
                   return (
                     <div
                       key={item.id}
-                      className={`group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 min-w-[225px] max-w-[285px] shrink-0 transition ${
-                        editandoEsta
+                      draggable
+                      onDragStart={(e) => {
+                        setIndiceArrastrando(idx);
+                        setIndiceDestinoArrastre(idx);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", String(idx));
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (indiceDestinoArrastre !== idx) {
+                          setIndiceDestinoArrastre(idx);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const desdeTexto = e.dataTransfer.getData("text/plain");
+                        const origenIdx =
+                          indiceArrastrando !== null
+                            ? indiceArrastrando
+                            : Number.parseInt(desdeTexto, 10);
+                        if (!Number.isNaN(origenIdx) && origenIdx !== idx) {
+                          ejecutarReordenamiento(origenIdx, idx);
+                        }
+                        setIndiceArrastrando(null);
+                        setIndiceDestinoArrastre(null);
+                      }}
+                      onDragEnd={() => {
+                        setIndiceArrastrando(null);
+                        setIndiceDestinoArrastre(null);
+                      }}
+                      className={`group flex items-center gap-1.5 rounded-xl border px-2 py-2 min-w-[235px] max-w-[295px] shrink-0 transition ${
+                        arrastrandoEsta
+                          ? "opacity-60 scale-[0.98] border-dashed border-[#14284b] bg-slate-100"
+                          : destinoEste
+                          ? "border-2 border-[#7a1c2e] bg-[#7a1c2e]/5 ring-2 ring-[#7a1c2e]/20"
+                          : editandoEsta
                           ? "bg-amber-50/90 border-amber-400 shadow-2xs"
                           : activa
                           ? "bg-[#7a1c2e]/8 border-[#7a1c2e] shadow-2xs"
                           : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/80"
                       }`}
                     >
+                      <span
+                        title="Arrastra para mover a otro lugar"
+                        aria-label={`Arrastrar pregunta ${idx + 1}`}
+                        className="px-1 py-1 rounded-md text-slate-400 group-hover:text-[#14284b] cursor-grab active:cursor-grabbing select-none text-xs font-black tracking-tighter shrink-0"
+                      >
+                        ⋮⋮
+                      </span>
+
                       <button
                         type="button"
                         onClick={() => cambiarSlideInstantaneo(idx)}
