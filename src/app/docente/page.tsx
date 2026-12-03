@@ -31,6 +31,25 @@ type BorradorEleccion = {
 
 type ModoMetricas = "ambos" | "conteo" | "porcentaje";
 
+interface ReconocimientoVozInstancia {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((evento: {
+    resultIndex: number;
+    results: ArrayLike<{
+      isFinal: boolean;
+      0: { transcript: string };
+    }>;
+  }) => void) | null;
+  onerror: ((evento: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
+
 const PALETA_DONUT = [
   "#7a1c2e",
   "#14284b",
@@ -72,6 +91,8 @@ export default function DocentePage() {
   const [slideVista, setSlideVista] = useState<number>(-1);
   const [tipo, setTipo] = useState<TipoPregunta>("opcion");
   const [enunciado, setEnunciado] = useState("");
+  const [dictandoPregunta, setDictandoPregunta] = useState(false);
+  const [avisoVoz, setAvisoVoz] = useState("");
   const [elecciones, setElecciones] = useState<BorradorEleccion[]>(() =>
     crearEleccionesIniciales(false)
   );
@@ -88,6 +109,96 @@ export default function DocentePage() {
 
   const presentacionRef = useRef<HTMLDivElement | null>(null);
   const bloqueoRealtimeHastaRef = useRef<number>(0);
+  const reconocimientoRef = useRef<ReconocimientoVozInstancia | null>(null);
+  const baseEnunciadoVozRef = useRef<string>("");
+
+  const detenerDictado = useCallback(() => {
+    const inst = reconocimientoRef.current;
+    reconocimientoRef.current = null;
+    setDictandoPregunta(false);
+    if (inst) {
+      try {
+        inst.stop();
+      } catch {
+        // Ignorar si ya estaba detenido
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      detenerDictado();
+    };
+  }, [detenerDictado]);
+
+  const alternarDictadoPregunta = useCallback(() => {
+    setAvisoVoz("");
+
+    if (dictandoPregunta) {
+      detenerDictado();
+      return;
+    }
+
+    if (typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: ConstructorReconocimientoVoz;
+      webkitSpeechRecognition?: ConstructorReconocimientoVoz;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      setAvisoVoz("Tu navegador no soporta dictado por voz. Puedes escribir aquí.");
+      return;
+    }
+
+    try {
+      const instancia = new SpeechRec();
+      instancia.lang = "es-BO";
+      instancia.continuous = false;
+      instancia.interimResults = true;
+
+      const textoPrevio = enunciado.trim();
+      baseEnunciadoVozRef.current = textoPrevio;
+
+      instancia.onresult = (evento) => {
+        let transcripcion = "";
+        for (let i = 0; i < evento.results.length; i++) {
+          transcripcion += evento.results[i][0]?.transcript ?? "";
+        }
+        const limpio = transcripcion.trim();
+        if (!limpio) return;
+        const capitalizado = limpio.charAt(0).toUpperCase() + limpio.slice(1);
+        setEnunciado(
+          baseEnunciadoVozRef.current
+            ? `${baseEnunciadoVozRef.current} ${capitalizado}`
+            : capitalizado
+        );
+      };
+
+      instancia.onerror = (evento) => {
+        reconocimientoRef.current = null;
+        setDictandoPregunta(false);
+        if (evento?.error === "not-allowed") {
+          setAvisoVoz("Permite el acceso al micrófono en tu navegador para dictar.");
+        } else if (evento?.error !== "no-speech" && evento?.error !== "aborted") {
+          setAvisoVoz("No se pudo capturar el audio. Intenta de nuevo.");
+        }
+      };
+
+      instancia.onend = () => {
+        reconocimientoRef.current = null;
+        setDictandoPregunta(false);
+      };
+
+      reconocimientoRef.current = instancia;
+      setDictandoPregunta(true);
+      instancia.start();
+    } catch {
+      reconocimientoRef.current = null;
+      setDictandoPregunta(false);
+      setAvisoVoz("No se pudo iniciar el micrófono.");
+    }
+  }, [dictandoPregunta, detenerDictado, enunciado]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -184,6 +295,7 @@ export default function DocentePage() {
   };
 
   const activarPresentacion = useCallback(() => {
+    detenerDictado();
     setAvisoSala("");
     setMostrarQrModal(false);
     setModoPresentacion(true);
@@ -201,7 +313,7 @@ export default function DocentePage() {
       const target = presentacionRef.current ?? document.documentElement;
       void target.requestFullscreen?.().catch(() => {});
     }
-  }, [sala?.codigo]);
+  }, [sala?.codigo, detenerDictado]);
 
   const salirPresentacion = useCallback(() => {
     setAvisoSala("");
@@ -219,6 +331,7 @@ export default function DocentePage() {
   }, []);
 
   const salirDeClase = useCallback(() => {
+    detenerDictado();
     setMostrarQrModal(false);
     setModoPresentacion(false);
     setAvisoSala("");
@@ -226,7 +339,7 @@ export default function DocentePage() {
     if (typeof document !== "undefined" && document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
     }
-  }, []);
+  }, [detenerDictado]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -400,6 +513,8 @@ export default function DocentePage() {
     e.preventDefault();
     if (!sala || !enunciado.trim()) return;
 
+    detenerDictado();
+
     const esCerrada = tipo === "opcion" || tipo === "test";
     const eleccionesValidas = esCerrada
       ? elecciones.filter((el) => el.texto.trim().length > 0)
@@ -423,6 +538,7 @@ export default function DocentePage() {
     }
 
     setAvisoSala("");
+    setAvisoVoz("");
     setGuardandoSlide(true);
     try {
       const configConMetricas = {
@@ -514,6 +630,7 @@ export default function DocentePage() {
   const proyectarSlideEnPantallaCompleta = useCallback(
     (nuevoIndice: number) => {
       if (!sala || nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
+      detenerDictado();
       setAvisoSala("");
       setMostrarQrModal(false);
       setSlideVista(nuevoIndice);
@@ -525,7 +642,7 @@ export default function DocentePage() {
         void target.requestFullscreen?.().catch(() => {});
       }
     },
-    [sala, cambiarSlideInstantaneo]
+    [sala, cambiarSlideInstantaneo, detenerDictado]
   );
 
   const totalSlides = sala?.slides.length ?? 0;
@@ -1827,16 +1944,74 @@ export default function DocentePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Título de la pregunta
-                  </label>
-                  <input
-                    type="text"
-                    value={enunciado}
-                    onChange={(e) => setEnunciado(e.target.value)}
-                    placeholder="Escribe aquí tu pregunta"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#7a1c2e]"
-                  />
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Título de la pregunta
+                    </label>
+                    {dictandoPregunta && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#7a1c2e]">
+                        <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                        Escuchando...
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    className={`flex items-center rounded-xl border bg-white pr-1.5 transition ${
+                      dictandoPregunta
+                        ? "border-[#7a1c2e] ring-2 ring-[#7a1c2e]/20"
+                        : "border-slate-300 focus-within:border-[#7a1c2e]"
+                    }`}
+                  >
+                    <input
+                      type="text"
+                      value={enunciado}
+                      onChange={(e) => setEnunciado(e.target.value)}
+                      placeholder="Escribe aquí tu pregunta"
+                      className="flex-1 bg-transparent pl-3 pr-2 py-2 text-sm text-[#14284b] focus:outline-none min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={alternarDictadoPregunta}
+                      title={
+                        dictandoPregunta
+                          ? "Detener dictado por voz"
+                          : "Dictar pregunta con el micrófono"
+                      }
+                      aria-label={
+                        dictandoPregunta
+                          ? "Detener dictado por voz"
+                          : "Dictar pregunta con el micrófono"
+                      }
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center transition shrink-0 ${
+                        dictandoPregunta
+                          ? "bg-[#7a1c2e] text-white animate-pulse"
+                          : "text-slate-500 hover:text-[#14284b] hover:bg-slate-100"
+                      }`}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="9" y="2" width="6" height="12" rx="3" />
+                        <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+                        <line x1="12" y1="18" x2="12" y2="22" />
+                        <line x1="8" y1="22" x2="16" y2="22" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {avisoVoz && (
+                    <p className="text-[11px] font-medium text-amber-700 mt-1">
+                      {avisoVoz}
+                    </p>
+                  )}
                 </div>
 
                 {(tipo === "opcion" || tipo === "test") && (
