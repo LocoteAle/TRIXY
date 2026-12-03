@@ -52,6 +52,9 @@ interface ReconocimientoVozInstancia {
 
 type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
 
+const LIMITE_PALABRAS_NUBE = 50;
+const ANGULO_AUREO = 2.399963229728653;
+
 const PALETA_VIBRANTE = [
   "#7a1c2e",
   "#14284b",
@@ -63,8 +66,6 @@ const PALETA_VIBRANTE = [
   "#0891b2",
 ];
 
-const INCLINACIONES_NUBE = [-4, 2, -2, 4, -3, 1, 3, -1];
-
 function limpiarTextoVisible(texto: string): string {
   return texto
     .replace(/&amp;/gi, "&")
@@ -73,6 +74,12 @@ function limpiarTextoVisible(texto: string): string {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]);([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])/g, "$1Ñ$2");
+}
+
+function formatearEtiquetaNube(texto: string): string {
+  const limpio = limpiarTextoVisible(texto).replace(/\s+/g, " ").trim();
+  if (!limpio) return "";
+  return limpio.charAt(0).toUpperCase() + limpio.slice(1);
 }
 
 function crearEleccionesIniciales(conCorrectaPorDefecto = false): BorradorEleccion[] {
@@ -1074,15 +1081,72 @@ export default function DocentePage() {
     }
   };
 
-  const conteoPalabras = useMemo(() => {
-    if (!sala?.pregunta) return [];
-    const mapa = new Map<string, number>();
-    for (const r of sala.respuestas) {
-      const clave = limpiarTextoVisible(r.valor.trim());
-      if (!clave) continue;
-      mapa.set(clave, (mapa.get(clave) ?? 0) + 1);
+  // Normalizamos mayúsculas/minúsculas y espacios para agrupar coincidencias en una sola entrada,
+  // conservando hasta 50 términos visibles (los más recientes externos/grandes, los primeros hacia el centro).
+  const { itemsEspiralNube, totalTerminosUnicosNube } = useMemo(() => {
+    if (!sala?.pregunta) {
+      return { itemsEspiralNube: [], totalTerminosUnicosNube: 0 };
     }
-    return Array.from(mapa.entries()).sort((a, b) => b[1] - a[1]);
+
+    if (sala.pregunta.tipo === "nube") {
+      const agrupados = new Map<string, { textoVisible: string; cantidad: number }>();
+      const ordenReciente: string[] = [];
+
+      for (let i = sala.respuestas.length - 1; i >= 0; i--) {
+        const visible = formatearEtiquetaNube(sala.respuestas[i].valor);
+        if (!visible) continue;
+        const claveNorm = visible.toLowerCase();
+
+        const existente = agrupados.get(claveNorm);
+        if (!existente) {
+          ordenReciente.push(claveNorm);
+          agrupados.set(claveNorm, { textoVisible: visible, cantidad: 1 });
+        } else {
+          existente.cantidad += 1;
+        }
+      }
+
+      const totalResp = sala.respuestas.length;
+      const items = ordenReciente.slice(0, LIMITE_PALABRAS_NUBE).map((claveNorm, idx) => {
+        const info = agrupados.get(claveNorm)!;
+        const pct = totalResp > 0 ? Math.round((info.cantidad / totalResp) * 100) : 0;
+        return {
+          clave: claveNorm,
+          texto: info.textoVisible,
+          cantidad: info.cantidad,
+          pct,
+          recenciaIdx: idx,
+        };
+      });
+
+      return {
+        itemsEspiralNube: items,
+        totalTerminosUnicosNube: ordenReciente.length,
+      };
+    }
+
+    const votosMap = new Map<string, number>();
+    for (const r of sala.respuestas) {
+      const clave = limpiarTextoVisible(r.valor.trim()).toLowerCase();
+      if (!clave) continue;
+      votosMap.set(clave, (votosMap.get(clave) ?? 0) + 1);
+    }
+
+    const totalVotos = sala.respuestas.length;
+    const items = sala.pregunta.opciones
+      .map((op, idx) => {
+        const texto = limpiarTextoVisible(op);
+        const clave = texto.toLowerCase();
+        const cantidad = votosMap.get(clave) ?? 0;
+        const pct = totalVotos > 0 ? Math.round((cantidad / totalVotos) * 100) : 0;
+        return { clave, texto, cantidad, pct, recenciaIdx: idx };
+      })
+      .filter((item) => item.cantidad > 0);
+
+    return {
+      itemsEspiralNube: items.slice(0, LIMITE_PALABRAS_NUBE),
+      totalTerminosUnicosNube: items.length,
+    };
   }, [sala]);
 
   const conteoOpciones = useMemo(() => {
@@ -1421,35 +1485,7 @@ export default function DocentePage() {
   const circunferenciaDonut = 2 * Math.PI * radioDonut;
   let acumuladoOffset = 0;
 
-  const itemsNubeOrganica: Array<{
-    texto: string;
-    cantidad: number;
-    pct: number;
-  }> =
-    sala.pregunta?.tipo === "nube"
-      ? conteoPalabras.map(([palabra, cantidad]) => ({
-          texto: palabra,
-          cantidad,
-          pct:
-            sala.respuestas.length > 0
-              ? Math.round((cantidad / sala.respuestas.length) * 100)
-              : 0,
-        }))
-      : conteoOpciones
-          .filter((item) => item.votos > 0)
-          .map((item) => ({
-            texto: item.opcion,
-            cantidad: item.votos,
-            pct:
-              totalVotosOpciones > 0
-                ? Math.round((item.votos / totalVotosOpciones) * 100)
-                : 0,
-          }));
-
-  const maxCantidadNube = itemsNubeOrganica.reduce(
-    (max, item) => Math.max(max, item.cantidad),
-    1
-  );
+  const totalEspiral = itemsEspiralNube.length;
 
   const renderMetrica = (votos: number, pct: number) => {
     const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
@@ -1508,7 +1544,7 @@ export default function DocentePage() {
       ref={presentacionRef}
       className={
         modoPresentacion
-          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff8f6] via-[#f7f9ff] to-[#eefaf6] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
+          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
@@ -1518,9 +1554,9 @@ export default function DocentePage() {
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 overflow-hidden -z-0"
         >
-          <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-amber-300/20 blur-3xl" />
-          <div className="absolute top-1/3 -left-24 w-96 h-96 rounded-full bg-sky-300/20 blur-3xl" />
-          <div className="absolute -bottom-28 right-1/4 w-96 h-96 rounded-full bg-rose-300/20 blur-3xl" />
+          <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-amber-200/25 blur-3xl" />
+          <div className="absolute top-1/3 -left-24 w-96 h-96 rounded-full bg-sky-200/25 blur-3xl" />
+          <div className="absolute -bottom-28 right-1/4 w-96 h-96 rounded-full bg-rose-200/20 blur-3xl" />
         </div>
       )}
 
@@ -1541,7 +1577,7 @@ export default function DocentePage() {
         <header
           className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border transition ${
             modoPresentacion
-              ? "bg-white/85 backdrop-blur-md border-white/80 shadow-sm"
+              ? "bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
               : "bg-white border-slate-200 shadow-2xs"
           }`}
         >
@@ -1768,7 +1804,7 @@ export default function DocentePage() {
             <section
               className={
                 modoPresentacion
-                  ? "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-lg space-y-6 flex-1 flex flex-col"
+                  ? "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-sm space-y-6 flex-1 flex flex-col"
                   : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
               }
             >
@@ -1790,9 +1826,11 @@ export default function DocentePage() {
                           : "bg-slate-200 text-slate-700"
                       }`}
                     >
-                      {sala.pregunta.abierta && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
-                      )}
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          sala.pregunta.abierta ? "bg-emerald-600" : "bg-slate-500"
+                        }`}
+                      />
                       {sala.pregunta.abierta ? "En vivo" : "Cerrada"}
                     </span>
                   )}
@@ -1995,13 +2033,13 @@ export default function DocentePage() {
                   </div>
 
                   {qrUrl && (
-                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-[#7a1c2e]/20 p-4 bg-white shadow-md">
+                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-[#7a1c2e]/20 p-4 bg-white shadow-sm">
                       <img
                         src={qrUrl}
                         alt={`QR de la sala ${sala.codigo}`}
                         className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl block"
                       />
-                      <div className="w-12 h-12 rounded-full bg-white border-2 border-[#14284b] shadow-sm flex items-center justify-center overflow-hidden absolute">
+                      <div className="w-12 h-12 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
                         <img
                           src="/trixy-qr.jpg"
                           alt="Símbolo TRIXY MENTOR"
@@ -2012,7 +2050,7 @@ export default function DocentePage() {
                   )}
 
                   <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                     {sala.participantesConectados}{" "}
                     {sala.participantesConectados === 1
                       ? "estudiante conectado"
@@ -2055,9 +2093,9 @@ export default function DocentePage() {
                     )}
                   </div>
 
-                  {/* NUBE ORGÁNICA SIN CAJAS CUADRADAS */}
+                  {/* NUBE EN ESPIRAL: AGRUPADA POR NORMALIZACIÓN, HASTA 50 VISIBLES */}
                   {visualizacionActiva === "nube" ? (
-                    itemsNubeOrganica.length === 0 ? (
+                    itemsEspiralNube.length === 0 ? (
                       <div
                         className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
                           modoPresentacion
@@ -2069,62 +2107,98 @@ export default function DocentePage() {
                       </div>
                     ) : (
                       <div
-                        className={`relative flex flex-wrap items-center justify-center content-center ${
+                        className={`relative flex flex-col justify-between overflow-hidden ${
                           modoPresentacion
-                            ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/75 to-amber-50/80 border border-white shadow-inner px-8 py-10 gap-x-8 gap-y-5 min-h-[320px] flex-1"
-                            : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 gap-x-5 gap-y-3 min-h-[180px]"
+                            ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/80 to-amber-50/80 border border-white px-7 py-7 min-h-[340px] flex-1"
+                            : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
                         }`}
                       >
-                        {itemsNubeOrganica.map((item, idx) => {
-                          const proporcion = item.cantidad / maxCantidadNube;
-                          const colorPalabra =
-                            PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
-                          const rotacion =
-                            INCLINACIONES_NUBE[idx % INCLINACIONES_NUBE.length];
-                          const tamanoPx = modoPresentacion
-                            ? Math.round(24 + proporcion * 38)
-                            : Math.round(16 + proporcion * 22);
-                          const pesoFuente =
-                            proporcion >= 0.75
-                              ? 900
-                              : proporcion >= 0.4
-                              ? 800
-                              : 700;
+                        <div
+                          className={`flex flex-wrap items-center justify-center content-center flex-1 ${
+                            modoPresentacion ? "gap-x-5 gap-y-3" : "gap-x-4 gap-y-2.5"
+                          }`}
+                        >
+                          {itemsEspiralNube.map((item, idx) => {
+                            const denom = Math.max(1, totalEspiral - 1);
+                            const factorRecencia = 1 - idx / denom;
+                            const colorPalabra =
+                              PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
 
-                          return (
-                            <span
-                              key={item.texto}
-                              style={{
-                                fontSize: `${tamanoPx}px`,
-                                color: colorPalabra,
-                                fontWeight: pesoFuente,
-                                transform: `rotate(${rotacion}deg)`,
-                              }}
-                              className={`inline-flex items-baseline gap-1.5 select-none transition-all duration-500 hover:scale-110 leading-none px-1.5 py-1 ${
-                                modoPresentacion && proporcion >= 0.85
-                                  ? "animate-pulse"
-                                  : ""
-                              }`}
-                            >
-                              <span className="drop-shadow-2xs">{item.texto}</span>
-                              <span
+                            const escalaEspiral = Number(
+                              (0.58 + factorRecencia * 0.57).toFixed(2)
+                            );
+
+                            const tamanoPx = modoPresentacion
+                              ? Math.round(16 + factorRecencia * 24)
+                              : Math.round(12 + factorRecencia * 14);
+
+                            const angulo = idx * ANGULO_AUREO;
+                            const radioEspiral = (1 - factorRecencia * 0.7) * 14;
+                            const desplX = Number(
+                              (Math.cos(angulo) * radioEspiral).toFixed(1)
+                            );
+                            const desplY = Number(
+                              (Math.sin(angulo) * radioEspiral).toFixed(1)
+                            );
+                            const inclinacion = Number(
+                              (Math.sin(angulo) * 2.2).toFixed(1)
+                            );
+                            const opacidad = Number(
+                              (0.45 + factorRecencia * 0.55).toFixed(2)
+                            );
+
+                            const etiquetaCantidad =
+                              sala.pregunta?.tipo === "nube"
+                                ? `${item.cantidad} ${
+                                    item.cantidad === 1 ? "vez" : "veces"
+                                  }`
+                                : modoMetricasVista === "porcentaje"
+                                ? `${item.pct}%`
+                                : modoMetricasVista === "conteo"
+                                ? `${item.cantidad}`
+                                : `${item.pct}% · ${item.cantidad}`;
+
+                            return (
+                              <div
+                                key={item.clave}
                                 style={{
-                                  backgroundColor: `${colorPalabra}18`,
-                                  color: colorPalabra,
+                                  opacity: opacidad,
+                                  transform: `translate3d(${desplX}px, ${desplY}px, 0) scale(${escalaEspiral}) rotate(${inclinacion}deg)`,
                                 }}
-                                className="text-xs font-black px-2 py-0.5 rounded-full align-middle tabular-nums"
+                                className="inline-flex flex-col items-center justify-center select-none transition-all duration-500 ease-out px-1.5 py-0.5"
                               >
-                                {sala.pregunta?.tipo === "nube"
-                                  ? item.cantidad
-                                  : modoMetricasVista === "porcentaje"
-                                  ? `${item.pct}%`
-                                  : modoMetricasVista === "conteo"
-                                  ? item.cantidad
-                                  : `${item.pct}%`}
-                              </span>
+                                <span
+                                  style={{
+                                    fontSize: `${tamanoPx}px`,
+                                    color: colorPalabra,
+                                    fontWeight: factorRecencia > 0.65 ? 900 : 700,
+                                  }}
+                                  className="leading-tight tracking-tight"
+                                >
+                                  {item.texto}
+                                </span>
+                                <span
+                                  style={{
+                                    backgroundColor: `${colorPalabra}14`,
+                                    color: colorPalabra,
+                                  }}
+                                  className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
+                                >
+                                  {etiquetaCantidad}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {totalTerminosUnicosNube > LIMITE_PALABRAS_NUBE && (
+                          <div className="pt-3 text-center">
+                            <span className="inline-block text-[11px] font-semibold text-slate-500 bg-white/80 border border-slate-200/70 px-3 py-0.5 rounded-full tabular-nums">
+                              Mostrando las {LIMITE_PALABRAS_NUBE} más recientes de{" "}
+                              {totalTerminosUnicosNube} términos únicos
                             </span>
-                          );
-                        })}
+                          </div>
+                        )}
                       </div>
                     )
                   ) : visualizacionActiva === "donut" ? (
@@ -2190,7 +2264,7 @@ export default function DocentePage() {
                                     strokeWidth={grosorDonut}
                                     strokeDasharray={dashArray}
                                     strokeDashoffset={dashOffset}
-                                    className="transition-all duration-500"
+                                    className="transition-all duration-300"
                                   />
                                 );
                               })}
@@ -2328,7 +2402,7 @@ export default function DocentePage() {
                                   width: `${pct}%`,
                                   backgroundColor: colorBarra,
                                 }}
-                                className="h-full rounded-full transition-all duration-500 ease-out"
+                                className="h-full rounded-full transition-all duration-300 ease-out"
                               />
                             </div>
                           </div>
@@ -2363,6 +2437,29 @@ export default function DocentePage() {
                 </div>
               )}
             </section>
+
+            {/* MARCA DISCRETA EN PRESENTACIÓN */}
+            {modoPresentacion && (
+              <div className="flex items-center justify-between gap-4 px-2 pt-1 text-slate-500 select-none">
+                <div className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-xs border border-white/90 px-3.5 py-1.5 rounded-full shadow-2xs opacity-85 hover:opacity-100 transition">
+                  <img
+                    src="/logo-trixy.png"
+                    alt="TRIXY MENTOR"
+                    className="h-5 w-auto object-contain mix-blend-multiply"
+                  />
+                  <span className="text-xs font-extrabold tracking-wide text-[#14284b]">
+                    TRIXY MENTOR
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
+                    · Aula interactiva en vivo
+                  </span>
+                </div>
+
+                <span className="text-[11px] font-semibold text-slate-400">
+                  Sala {sala.codigo}
+                </span>
+              </div>
+            )}
 
             {/* TARJETA COMPACTA DE INGRESO DE ESTUDIANTES */}
             {!modoPresentacion && (
@@ -2544,7 +2641,7 @@ export default function DocentePage() {
                   </label>
                   {objetivoVoz && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#7a1c2e]">
-                      <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                      <span className="w-2 h-2 rounded-full bg-rose-600" />
                       Escuchando...
                     </span>
                   )}
@@ -2579,7 +2676,7 @@ export default function DocentePage() {
                     }
                     className={`w-8 h-8 rounded-lg flex items-center justify-center transition shrink-0 ${
                       objetivoVoz === "enunciado"
-                        ? "bg-[#7a1c2e] text-white animate-pulse"
+                        ? "bg-[#7a1c2e] text-white"
                         : "text-slate-500 hover:text-[#14284b] hover:bg-slate-100"
                     }`}
                   >
@@ -2646,7 +2743,7 @@ export default function DocentePage() {
                               }
                               className={`w-7 h-7 rounded-lg flex items-center justify-center transition shrink-0 ${
                                 dictandoEsta
-                                  ? "bg-[#7a1c2e] text-white animate-pulse"
+                                  ? "bg-[#7a1c2e] text-white"
                                   : "text-slate-400 hover:text-[#14284b] hover:bg-slate-100"
                               }`}
                             >
@@ -2962,7 +3059,7 @@ export default function DocentePage() {
                   alt={`QR de la sala ${sala.codigo}`}
                   className="w-48 h-48 rounded-xl block"
                 />
-                <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-sm flex items-center justify-center overflow-hidden absolute">
+                <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
                   <img
                     src="/trixy-qr.jpg"
                     alt="Símbolo TRIXY MENTOR"
