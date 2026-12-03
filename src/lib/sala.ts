@@ -1,1203 +1,2899 @@
 "use client";
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import {
+  agregarSlide,
+  cerrarPregunta,
+  CONFIG_DEFECTO,
+  crearSala,
+  editarSlideSala,
+  eliminarSala,
+  eliminarSlide,
+  establecerEstadoQrSala,
+  leerSala,
+  listarSalasDocente,
+  reordenarSlides,
+  resetearRespuestas,
+  seleccionarSlide,
+  suscribirSala,
+  type ConfigPregunta,
+  type Sala,
+  type TipoPregunta,
+  type TipoVisualizacion,
+} from "@/lib/sala";
 
-export type TipoPregunta = "nube" | "opcion" | "test";
-export type TipoVisualizacion = "barras" | "donut" | "nube";
-
-export type ConfigPregunta = {
-  visualizacion: TipoVisualizacion;
-  respuestasMultiples: boolean;
-  permitirComentarios: boolean;
-  modoMetricas?: "ambos" | "conteo" | "porcentaje";
-};
-
-export const CONFIG_DEFECTO: ConfigPregunta = {
-  visualizacion: "barras",
-  respuestasMultiples: false,
-  permitirComentarios: false,
-};
-
-export type PreguntaActiva = {
+type BorradorEleccion = {
   id: string;
-  tipo: TipoPregunta;
-  enunciado: string;
-  opciones: string[];
-  opcionesCorrectas?: string[];
-  config?: ConfigPregunta;
-  abierta: boolean;
-  reseteadaEn?: number;
+  texto: string;
+  correcta: boolean;
 };
 
-export type Respuesta = {
-  id: string;
-  nombre: string;
-  valor: string;
-  valores?: string[];
-  comentario?: string;
-  ts: number;
-  slideId?: string;
-};
+type ModoMetricas = "ambos" | "conteo" | "porcentaje";
 
-export type SlidePregunta = {
-  id: string;
-  tipo: TipoPregunta;
-  enunciado: string;
-  opciones: string[];
-  opcionesCorrectas?: string[];
-  config?: ConfigPregunta;
-  abierta: boolean;
-  respuestas: Respuesta[];
-  reseteadaEn?: number;
-};
-
-export type PreguntaHistorial = {
-  id: string;
-  tipo: TipoPregunta;
-  enunciado: string;
-  opciones: string[];
-  opcionesCorrectas?: string[];
-  config?: ConfigPregunta;
-  respuestas: Respuesta[];
-  cerradaEn: number;
-};
-
-export type Sala = {
-  codigo: string;
-  titulo: string;
-  docenteId: string | null;
-  creadaEn: number;
-  pregunta: PreguntaActiva | null;
-  respuestas: Respuesta[];
-  historialPreguntas: PreguntaHistorial[];
-  slides: SlidePregunta[];
-  slideIndex: number;
-  esperandoQr: boolean;
-  participantesConectados: number;
-};
-
-const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-const VENTANA_ACTIVO_MS = 10000;
-const SEPARADOR_COMENTARIO = " ||COMENTARIO|| ";
-
-function generarCodigoAleatorio(longitud = 4): string {
-  let codigo = "";
-  for (let i = 0; i < longitud; i++) {
-    const idx = Math.floor(Math.random() * LETRAS.length);
-    codigo += LETRAS[idx];
-  }
-  return codigo;
+interface ReconocimientoVozInstancia {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((evento: {
+    resultIndex: number;
+    results: ArrayLike<{
+      isFinal: boolean;
+      0: { transcript: string };
+    }>;
+  }) => void) | null;
+  onerror: ((evento: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
-function limpiarConectadosActivos(
-  rawConectados: unknown,
-  ahora = Date.now()
-): Record<string, number> {
-  const mapa: Record<string, number> = {};
-  if (rawConectados && typeof rawConectados === "object") {
-    for (const [k, v] of Object.entries(rawConectados as Record<string, unknown>)) {
-      if (typeof v === "number" && ahora - v <= VENTANA_ACTIVO_MS) {
-        mapa[k] = v;
+type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
+
+const PALETA_DONUT = [
+  "#7a1c2e",
+  "#14284b",
+  "#2563eb",
+  "#0d9488",
+  "#d97706",
+  "#7c3aed",
+];
+
+function limpiarTextoVisible(texto: string): string {
+  return texto
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]);([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])/g, "$1Ñ$2");
+}
+
+function crearEleccionesIniciales(conCorrectaPorDefecto = false): BorradorEleccion[] {
+  return [
+    { id: "el-1", texto: "", correcta: conCorrectaPorDefecto },
+    { id: "el-2", texto: "", correcta: false },
+  ];
+}
+
+function IconoMicrofono({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+      <line x1="12" y1="18" x2="12" y2="22" />
+      <line x1="8" y1="22" x2="16" y2="22" />
+    </svg>
+  );
+}
+
+export default function DocentePage() {
+  // Autenticación
+  const [usuario, setUsuario] = useState<User | null>(null);
+  const [verificandoAuth, setVerificandoAuth] = useState(true);
+  const [modoRegistro, setModoRegistro] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [errorAuth, setErrorAuth] = useState("");
+  const [mensajeAuth, setMensajeAuth] = useState("");
+  const [enviandoAuth, setEnviandoAuth] = useState(false);
+
+  // Historial de clases
+  const [historial, setHistorial] = useState<Sala[]>([]);
+  const [cargandoHistorial, setCargandoHistorial] = useState(false);
+  const [tituloNuevaClase, setTituloNuevaClase] = useState("");
+  const [creandoClase, setCreandoClase] = useState(false);
+  const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
+  const [abriendoCodigo, setAbriendoCodigo] = useState<string | null>(null);
+
+  // Clase activa, presentación y slides
+  const [sala, setSala] = useState<Sala | null>(null);
+  const [modoPresentacion, setModoPresentacion] = useState(false);
+  const [slideVista, setSlideVista] = useState<number>(-1);
+  const [indiceEditando, setIndiceEditando] = useState<number | null>(null);
+  const [indiceArrastrando, setIndiceArrastrando] = useState<number | null>(null);
+  const [indiceDestinoArrastre, setIndiceDestinoArrastre] = useState<number | null>(null);
+  const [tipo, setTipo] = useState<TipoPregunta>("opcion");
+  const [enunciado, setEnunciado] = useState("");
+  const [objetivoVoz, setObjetivoVoz] = useState<string | null>(null);
+  const [avisoVoz, setAvisoVoz] = useState("");
+  const [elecciones, setElecciones] = useState<BorradorEleccion[]>(() =>
+    crearEleccionesIniciales(false)
+  );
+  const [configNueva, setConfigNueva] = useState<ConfigPregunta>(CONFIG_DEFECTO);
+  const [modoMetricasNueva, setModoMetricasNueva] = useState<ModoMetricas>("porcentaje");
+  const [modoMetricasVista, setModoMetricasVista] = useState<ModoMetricas>("porcentaje");
+  const [visualizacionVista, setVisualizacionVista] =
+    useState<TipoVisualizacion>("barras");
+  const [revelarTest, setRevelarTest] = useState(false);
+  const [guardandoSlide, setGuardandoSlide] = useState(false);
+  const [reseteando, setReseteando] = useState(false);
+  const [avisoSala, setAvisoSala] = useState("");
+  const [copiadoEnlace, setCopiadoEnlace] = useState(false);
+  const [mostrarQrModal, setMostrarQrModal] = useState(false);
+  const [origen, setOrigen] = useState("");
+
+  const presentacionRef = useRef<HTMLDivElement | null>(null);
+  const bloqueoRealtimeHastaRef = useRef<number>(0);
+  const reconocimientoRef = useRef<ReconocimientoVozInstancia | null>(null);
+  const objetivoVozRef = useRef<string | null>(null);
+  const baseTextoVozRef = useRef<string>("");
+
+  const detenerDictado = useCallback(() => {
+    const inst = reconocimientoRef.current;
+    reconocimientoRef.current = null;
+    objetivoVozRef.current = null;
+    setObjetivoVoz(null);
+    if (inst) {
+      try {
+        inst.stop();
+      } catch {
+        // Ignorar si ya estaba detenido
       }
     }
-  }
-  return mapa;
-}
+  }, []);
 
-function normalizarConfig(
-  rawConfig: unknown,
-  tipo: TipoPregunta
-): ConfigPregunta {
-  const obj =
-    rawConfig && typeof rawConfig === "object"
-      ? (rawConfig as Record<string, unknown>)
-      : {};
-  const visValida =
-    obj.visualizacion === "barras" ||
-    obj.visualizacion === "donut" ||
-    obj.visualizacion === "nube"
-      ? obj.visualizacion
-      : tipo === "nube"
-      ? "nube"
-      : "barras";
-
-  const modoValido =
-    obj.modoMetricas === "ambos" ||
-    obj.modoMetricas === "conteo" ||
-    obj.modoMetricas === "porcentaje"
-      ? obj.modoMetricas
-      : undefined;
-
-  return {
-    visualizacion: visValida,
-    respuestasMultiples: Boolean(obj.respuestasMultiples),
-    permitirComentarios: Boolean(obj.permitirComentarios),
-    ...(modoValido ? { modoMetricas: modoValido } : {}),
-  };
-}
-
-function serializarValorConComentario(valor: string, comentario?: string): string {
-  const limpio = valor.trim();
-  const com = comentario?.trim();
-  if (!com) return limpio;
-  return `${limpio}${SEPARADOR_COMENTARIO}${com}`;
-}
-
-function deserializarValorDB(rawValor: string): {
-  valor: string;
-  comentario?: string;
-} {
-  if (rawValor.includes(SEPARADOR_COMENTARIO)) {
-    const [parteValor, parteComentario] = rawValor.split(SEPARADOR_COMENTARIO);
-    return {
-      valor: (parteValor ?? "").trim(),
-      comentario: (parteComentario ?? "").trim() || undefined,
+  useEffect(() => {
+    return () => {
+      detenerDictado();
     };
-  }
-  return { valor: rawValor.trim() };
-}
+  }, [detenerDictado]);
 
-function clonarRespuestasDeSlide(lista: unknown, slideId: string): Respuesta[] {
-  if (!Array.isArray(lista)) return [];
-  const limpias: Respuesta[] = [];
+  const limpiarFormularioPregunta = useCallback(
+    (tipoPorDefecto: TipoPregunta = "opcion") => {
+      detenerDictado();
+      setIndiceEditando(null);
+      setTipo(tipoPorDefecto);
+      setEnunciado("");
+      setAvisoVoz("");
+      setElecciones(crearEleccionesIniciales(tipoPorDefecto === "test"));
+      setConfigNueva({
+        ...CONFIG_DEFECTO,
+        visualizacion: tipoPorDefecto === "nube" ? "nube" : "barras",
+        respuestasMultiples: false,
+      });
+      setModoMetricasNueva("porcentaje");
+    },
+    [detenerDictado]
+  );
 
-  for (const r of lista) {
-    const item =
-      r && typeof r === "object" ? (r as Record<string, unknown>) : {};
-    if (typeof item.slideId !== "string" || item.slideId !== slideId) {
-      continue;
-    }
+  const iniciarEdicionSlide = useCallback(
+    (indice: number) => {
+      if (!sala || indice < 0 || indice >= sala.slides.length) return;
+      const target = sala.slides[indice];
+      detenerDictado();
+      setAvisoSala("");
+      setAvisoVoz("");
+      setIndiceEditando(indice);
+      setTipo(target.tipo);
+      setEnunciado(target.enunciado);
 
-    limpias.push({
-      id: String(
-        item.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      ),
-      nombre: String(item.nombre ?? "Estudiante"),
-      valor: String(item.valor ?? ""),
-      valores: Array.isArray(item.valores)
-        ? item.valores.map((v) => String(v))
-        : undefined,
-      comentario:
-        typeof item.comentario === "string" && item.comentario.trim()
-          ? item.comentario
-          : undefined,
-      ts: typeof item.ts === "number" ? item.ts : Date.now(),
-      slideId,
-    });
-  }
+      const correctasSet = new Set(
+        (target.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+      );
 
-  return limpias;
-}
-
-function extraerSlidesYActiva(
-  rawPregunta: Record<string, unknown> | null,
-  respuestasEnTabla: Respuesta[]
-): {
-  preguntaActual: PreguntaActiva | null;
-  slides: SlidePregunta[];
-  slideIndex: number;
-  historialPreguntas: PreguntaHistorial[];
-  esperandoQr: boolean;
-  conectadosMapa: Record<string, number>;
-  participantesConectados: number;
-} {
-  const historialPreguntas: PreguntaHistorial[] = Array.isArray(
-    rawPregunta?._historial
-  )
-    ? (rawPregunta._historial as PreguntaHistorial[])
-    : [];
-
-  const esperandoQr = Boolean(rawPregunta?._esperandoQr);
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-  const participantesConectados = Object.keys(conectadosMapa).length;
-
-  let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
-    ? (rawPregunta._slides as Record<string, unknown>[]).map((s) => {
-        const sId = String(
-          s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      if (target.tipo === "nube") {
+        setElecciones(crearEleccionesIniciales(false));
+      } else if (target.opciones && target.opciones.length > 0) {
+        setElecciones(
+          target.opciones.map((op, i) => ({
+            id: `el-edit-${i}-${Date.now()}`,
+            texto: op,
+            correcta:
+              target.tipo === "test"
+                ? correctasSet.has(op.trim().toLowerCase())
+                : false,
+          }))
         );
-        const sTipo = (s.tipo as TipoPregunta) ?? "nube";
-        return {
-          id: sId,
-          tipo: sTipo,
-          enunciado: String(s.enunciado ?? ""),
-          opciones: Array.isArray(s.opciones) ? (s.opciones as string[]) : [],
-          opcionesCorrectas: Array.isArray(s.opcionesCorrectas)
-            ? (s.opcionesCorrectas as string[])
-            : [],
-          config: normalizarConfig(s.config, sTipo),
-          abierta: s.abierta !== false,
-          respuestas: clonarRespuestasDeSlide(s.respuestas, sId),
-          reseteadaEn:
-            typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
-        };
-      })
-    : [];
+      } else {
+        setElecciones(crearEleccionesIniciales(target.tipo === "test"));
+      }
 
-  let slideIndex =
-    typeof rawPregunta?._slideIndex === "number" ? rawPregunta._slideIndex : -1;
+      const cfg = (target.config ?? CONFIG_DEFECTO) as ConfigPregunta;
+      setConfigNueva({
+        visualizacion:
+          target.tipo === "nube" ? "nube" : cfg.visualizacion ?? "barras",
+        respuestasMultiples:
+          target.tipo === "nube" ? false : Boolean(cfg.respuestasMultiples),
+        permitirComentarios: Boolean(cfg.permitirComentarios),
+      });
+      if (
+        cfg.modoMetricas === "ambos" ||
+        cfg.modoMetricas === "conteo" ||
+        cfg.modoMetricas === "porcentaje"
+      ) {
+        setModoMetricasNueva(cfg.modoMetricas);
+      } else {
+        setModoMetricasNueva("porcentaje");
+      }
+    },
+    [sala, detenerDictado]
+  );
 
-  if (slides.length === 0 && rawPregunta && rawPregunta.enunciado) {
-    const idUnico = String(rawPregunta.id ?? `${Date.now()}`);
-    const pTipo = (rawPregunta.tipo as TipoPregunta) ?? "nube";
-    slides = [
-      {
-        id: idUnico,
-        tipo: pTipo,
-        enunciado: String(rawPregunta.enunciado ?? ""),
-        opciones: Array.isArray(rawPregunta.opciones)
-          ? (rawPregunta.opciones as string[])
-          : [],
-        opcionesCorrectas: Array.isArray(rawPregunta.opcionesCorrectas)
-          ? (rawPregunta.opcionesCorrectas as string[])
-          : [],
-        config: normalizarConfig(rawPregunta.config, pTipo),
-        abierta: Boolean(rawPregunta.abierta),
-        respuestas: respuestasEnTabla.map((r) => ({ ...r, slideId: idUnico })),
-        reseteadaEn:
-          typeof rawPregunta.reseteadaEn === "number"
-            ? rawPregunta.reseteadaEn
-            : undefined,
-      },
-    ];
-    slideIndex = 0;
-  }
-
-  if (slides.length > 0) {
-    if (slideIndex < 0 || slideIndex >= slides.length) {
-      slideIndex = 0;
-    }
-    const activa = slides[slideIndex];
-    const rondaGlobal =
-      typeof rawPregunta?.reseteadaEn === "number"
-        ? rawPregunta.reseteadaEn
-        : undefined;
-    const rondaSlide = activa.reseteadaEn ?? rondaGlobal;
-
-    return {
-      preguntaActual: {
-        id: activa.id,
-        tipo: activa.tipo,
-        enunciado: activa.enunciado,
-        opciones: activa.opciones,
-        opcionesCorrectas: activa.opcionesCorrectas ?? [],
-        config: normalizarConfig(activa.config, activa.tipo),
-        abierta: activa.abierta,
-        reseteadaEn: rondaSlide,
-      },
-      slides,
-      slideIndex,
-      historialPreguntas,
-      esperandoQr,
-      conectadosMapa,
-      participantesConectados,
-    };
-  }
-
-  return {
-    preguntaActual: null,
-    slides: [],
-    slideIndex: -1,
-    historialPreguntas,
-    esperandoQr,
-    conectadosMapa,
-    participantesConectados,
-  };
-}
-
-function construirPayloadPregunta(
-  preguntaActual: PreguntaActiva | null,
-  slides: SlidePregunta[],
-  slideIndex: number,
-  historialPreguntas: PreguntaHistorial[],
-  esperandoQr = false,
-  conectadosMapa: Record<string, number> = {}
-) {
-  return {
-    ...(preguntaActual ?? {}),
-    _slides: slides,
-    _slideIndex: slideIndex,
-    _historial: historialPreguntas,
-    _esperandoQr: esperandoQr,
-    _conectados: conectadosMapa,
-  };
-}
-
-async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio) return null;
-
-  const { data: filaSala, error: errSala } = await supabase
-    .from("salas")
-    .select("codigo, titulo, docente_id, creada_en, pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-
-  if (errSala || !filaSala) return null;
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-
-  const tieneSlidesGuardados =
-    Array.isArray(rawPregunta?._slides) &&
-    (rawPregunta._slides as unknown[]).length > 0;
-
-  let respuestasTabla: Respuesta[] = [];
-  if (!tieneSlidesGuardados) {
-    const { data: filasResp } = await supabase
-      .from("respuestas")
-      .select("id, nombre, valor, creada_en")
-      .eq("sala_codigo", codigoLimpio)
-      .order("creada_en", { ascending: true });
-
-    respuestasTabla = (filasResp ?? []).map((r: Record<string, unknown>) => {
-      const parsed = deserializarValorDB(String(r.valor ?? ""));
-      return {
-        id: String(r.id),
-        nombre: String(r.nombre ?? "Estudiante"),
-        valor: parsed.valor,
-        comentario: parsed.comentario,
-        ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
+  const iniciarDictadoEnObjetivo = useCallback(
+    (objetivo: string, textoActual: string) => {
+      if (typeof window === "undefined") return;
+      const win = window as unknown as {
+        SpeechRecognition?: ConstructorReconocimientoVoz;
+        webkitSpeechRecognition?: ConstructorReconocimientoVoz;
       };
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+      if (!SpeechRec) {
+        setAvisoVoz("Tu navegador no soporta dictado por voz. Puedes escribir aquí.");
+        return;
+      }
+
+      try {
+        const instancia = new SpeechRec();
+        instancia.lang = "es-BO";
+        instancia.continuous = false;
+        instancia.interimResults = true;
+
+        objetivoVozRef.current = objetivo;
+        baseTextoVozRef.current = textoActual.trim();
+
+        instancia.onresult = (evento) => {
+          let transcripcion = "";
+          for (let i = 0; i < evento.results.length; i++) {
+            transcripcion += evento.results[i][0]?.transcript ?? "";
+          }
+          const limpio = transcripcion.trim();
+          if (!limpio) return;
+          const capitalizado = limpio.charAt(0).toUpperCase() + limpio.slice(1);
+          const resultado = baseTextoVozRef.current
+            ? `${baseTextoVozRef.current} ${capitalizado}`
+            : capitalizado;
+
+          if (objetivo === "enunciado") {
+            setEnunciado(resultado);
+          } else {
+            setElecciones((prev) =>
+              prev.map((el) => (el.id === objetivo ? { ...el, texto: resultado } : el))
+            );
+          }
+        };
+
+        instancia.onerror = (evento) => {
+          reconocimientoRef.current = null;
+          objetivoVozRef.current = null;
+          setObjetivoVoz(null);
+          if (evento?.error === "not-allowed") {
+            setAvisoVoz("Permite el acceso al micrófono en tu navegador para dictar.");
+          } else if (evento?.error !== "no-speech" && evento?.error !== "aborted") {
+            setAvisoVoz("No se pudo capturar el audio. Intenta de nuevo.");
+          }
+        };
+
+        instancia.onend = () => {
+          reconocimientoRef.current = null;
+          objetivoVozRef.current = null;
+          setObjetivoVoz(null);
+        };
+
+        reconocimientoRef.current = instancia;
+        setObjetivoVoz(objetivo);
+        instancia.start();
+      } catch {
+        reconocimientoRef.current = null;
+        objetivoVozRef.current = null;
+        setObjetivoVoz(null);
+        setAvisoVoz("No se pudo iniciar el micrófono.");
+      }
+    },
+    []
+  );
+
+  const alternarDictadoPregunta = useCallback(() => {
+    setAvisoVoz("");
+    const estabaActivoAqui = objetivoVoz === "enunciado";
+    detenerDictado();
+    if (!estabaActivoAqui) {
+      iniciarDictadoEnObjetivo("enunciado", enunciado);
+    }
+  }, [objetivoVoz, detenerDictado, iniciarDictadoEnObjetivo, enunciado]);
+
+  const alternarDictadoEleccion = useCallback(
+    (id: string, textoActual: string) => {
+      setAvisoVoz("");
+      const estabaActivoAqui = objetivoVoz === id;
+      detenerDictado();
+      if (!estabaActivoAqui) {
+        iniciarDictadoEnObjetivo(id, textoActual);
+      }
+    },
+    [objetivoVoz, detenerDictado, iniciarDictadoEnObjetivo]
+  );
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOrigen(window.location.origin);
+    }
+
+    supabase.auth.getUser().then(({ data }) => {
+      setUsuario(data.user ?? null);
+      setVerificandoAuth(false);
     });
-  }
 
-  const {
-    preguntaActual,
-    slides,
-    slideIndex,
-    historialPreguntas,
-    esperandoQr,
-    participantesConectados,
-  } = extraerSlidesYActiva(rawPregunta, respuestasTabla);
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUsuario(session?.user ?? null);
+      if (!session?.user) {
+        setSala(null);
+        setHistorial([]);
+        setModoPresentacion(false);
+        setIndiceEditando(null);
+      }
+    });
 
-  const activaSlide = slides[slideIndex];
-  const respuestasActivas = activaSlide
-    ? clonarRespuestasDeSlide(activaSlide.respuestas, activaSlide.id)
-    : [];
-
-  return {
-    codigo: String(filaSala.codigo),
-    titulo: String(filaSala.titulo ?? `Clase ${filaSala.codigo}`),
-    docenteId: filaSala.docente_id ? String(filaSala.docente_id) : null,
-    creadaEn: filaSala.creada_en
-      ? new Date(String(filaSala.creada_en)).getTime()
-      : Date.now(),
-    pregunta: preguntaActual,
-    respuestas: respuestasActivas,
-    historialPreguntas,
-    slides,
-    slideIndex,
-    esperandoQr,
-    participantesConectados,
-  };
-}
-
-export async function registrarPresenciaEstudiante(
-  codigo: string,
-  participanteId: string
-): Promise<void> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio || !participanteId) return;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-
-  if (!filaSala) return;
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-  const {
-    preguntaActual,
-    slides,
-    slideIndex,
-    historialPreguntas,
-    esperandoQr,
-    conectadosMapa,
-  } = extraerSlidesYActiva(rawPregunta, []);
-
-  const ahora = Date.now();
-  const siguientesConectados: Record<string, number> = {
-    ...conectadosMapa,
-    [participanteId]: ahora,
-  };
-
-  await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActual,
-        slides,
-        slideIndex,
-        historialPreguntas,
-        esperandoQr,
-        siguientesConectados
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-}
-
-export async function salirDeSalaEstudiante(
-  codigo: string,
-  participanteId: string
-): Promise<void> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio || !participanteId) return;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-
-  if (!filaSala) return;
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-  const {
-    preguntaActual,
-    slides,
-    slideIndex,
-    historialPreguntas,
-    esperandoQr,
-    conectadosMapa,
-  } = extraerSlidesYActiva(rawPregunta, []);
-
-  const siguientesConectados = { ...conectadosMapa };
-  delete siguientesConectados[participanteId];
-
-  await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActual,
-        slides,
-        slideIndex,
-        historialPreguntas,
-        esperandoQr,
-        siguientesConectados
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-}
-
-export async function establecerEstadoQrSala(
-  codigo: string,
-  esperandoQr: boolean
-): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual) return null;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        actual.pregunta,
-        actual.slides,
-        actual.slideIndex,
-        actual.historialPreguntas,
-        esperandoQr,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-
-  return {
-    ...actual,
-    esperandoQr,
-    participantesConectados: Object.keys(conectadosMapa).length,
-  };
-}
-
-export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
-  const { data, error } = await supabase
-    .from("salas")
-    .select("codigo, titulo, docente_id, creada_en, pregunta")
-    .eq("docente_id", docenteId)
-    .order("creada_en", { ascending: false });
-
-  if (error || !data) return [];
-
-  return data.map((fila: Record<string, unknown>) => {
-    const rawPregunta =
-      (fila.pregunta as Record<string, unknown> | null) ?? null;
-    const {
-      preguntaActual,
-      slides,
-      slideIndex,
-      historialPreguntas,
-      esperandoQr,
-      participantesConectados,
-    } = extraerSlidesYActiva(rawPregunta, []);
-
-    return {
-      codigo: String(fila.codigo),
-      titulo: String(fila.titulo ?? `Clase ${fila.codigo}`),
-      docenteId: fila.docente_id ? String(fila.docente_id) : null,
-      creadaEn: fila.creada_en
-        ? new Date(String(fila.creada_en)).getTime()
-        : Date.now(),
-      pregunta: preguntaActual,
-      respuestas: [],
-      historialPreguntas,
-      slides,
-      slideIndex,
-      esperandoQr,
-      participantesConectados,
+    return () => {
+      listener.subscription.unsubscribe();
     };
-  });
-}
+  }, []);
 
-export async function crearSala(
-  titulo?: string,
-  docenteId?: string
-): Promise<Sala> {
-  const tituloFinal = titulo?.trim() || "Clase sin título";
-  const payloadInicial = construirPayloadPregunta(null, [], -1, [], false, {});
+  useEffect(() => {
+    if (!usuario) return;
+    let cancelado = false;
+    setCargandoHistorial(true);
 
-  for (let intento = 0; intento < 8; intento++) {
-    const codigo = generarCodigoAleatorio(4);
-    const { data: existente } = await supabase
-      .from("salas")
-      .select("codigo")
-      .eq("codigo", codigo)
-      .maybeSingle();
+    listarSalasDocente(usuario.id).then((lista) => {
+      if (!cancelado) {
+        setHistorial(lista);
+        setCargandoHistorial(false);
+      }
+    });
 
-    if (!existente) {
-      const { error } = await supabase.from("salas").insert({
-        codigo,
-        titulo: tituloFinal,
-        docente_id: docenteId ?? null,
-        pregunta: payloadInicial,
+    return () => {
+      cancelado = true;
+    };
+  }, [usuario]);
+
+  useEffect(() => {
+    if (!sala?.codigo) return;
+    const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
+      if (!salaActualizada) return;
+      if (Date.now() < bloqueoRealtimeHastaRef.current) {
+        setSala((prev) =>
+          prev
+            ? {
+                ...prev,
+                respuestas: salaActualizada.respuestas,
+                participantesConectados: salaActualizada.participantesConectados,
+                slides: prev.slides.map((s, idx) =>
+                  idx === prev.slideIndex
+                    ? { ...s, respuestas: salaActualizada.respuestas }
+                    : s
+                ),
+              }
+            : salaActualizada
+        );
+        return;
+      }
+      setSala(salaActualizada);
+    });
+    return () => desuscribir();
+  }, [sala?.codigo]);
+
+  useEffect(() => {
+    setRevelarTest(false);
+    const guardada = (sala?.pregunta?.config as ConfigPregunta | undefined)?.modoMetricas;
+    if (guardada === "ambos" || guardada === "conteo" || guardada === "porcentaje") {
+      setModoMetricasVista(guardada);
+    } else {
+      setModoMetricasVista("porcentaje");
+    }
+
+    if (sala?.pregunta?.tipo === "nube") {
+      setVisualizacionVista("nube");
+    } else {
+      setVisualizacionVista(sala?.pregunta?.config?.visualizacion ?? "barras");
+    }
+  }, [
+    sala?.pregunta?.id,
+    sala?.pregunta?.tipo,
+    sala?.pregunta?.config?.visualizacion,
+    sala?.slideIndex,
+  ]);
+
+  const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
+    if (objetivoVoz && objetivoVoz !== "enunciado") {
+      detenerDictado();
+    }
+    setTipo(nuevoTipo);
+    setElecciones((prev) =>
+      prev.map((el, idx) => ({
+        ...el,
+        correcta: nuevoTipo === "test" ? idx === 0 : false,
+      }))
+    );
+    setConfigNueva((prev) => ({
+      ...prev,
+      visualizacion: nuevoTipo === "nube" ? "nube" : "barras",
+      respuestasMultiples: nuevoTipo === "nube" ? false : prev.respuestasMultiples,
+    }));
+  };
+
+  const activarPresentacion = useCallback(() => {
+    detenerDictado();
+    setIndiceEditando(null);
+    setAvisoSala("");
+    setMostrarQrModal(false);
+    setModoPresentacion(true);
+    setSlideVista(-1);
+    bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+
+    if (sala?.codigo) {
+      setSala((prev) => (prev ? { ...prev, esperandoQr: true } : prev));
+      void establecerEstadoQrSala(sala.codigo, true).then((actualizada) => {
+        if (actualizada) setSala(actualizada);
+      });
+    }
+
+    if (typeof document !== "undefined" && !document.fullscreenElement) {
+      const target = presentacionRef.current ?? document.documentElement;
+      void target.requestFullscreen?.().catch(() => {});
+    }
+  }, [sala?.codigo, detenerDictado]);
+
+  const salirPresentacion = useCallback(() => {
+    setAvisoSala("");
+    setModoPresentacion(false);
+    setSala((actual) => {
+      if (actual && actual.slides.length > 0) {
+        setSlideVista(actual.slideIndex >= 0 ? actual.slideIndex : 0);
+      }
+      return actual;
+    });
+
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  const salirDeClase = useCallback(() => {
+    detenerDictado();
+    setIndiceEditando(null);
+    setMostrarQrModal(false);
+    setModoPresentacion(false);
+    setAvisoSala("");
+    setSala(null);
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, [detenerDictado]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && modoPresentacion) {
+        setModoPresentacion(false);
+        setSala((actual) => {
+          if (actual && actual.slides.length > 0) {
+            setSlideVista(actual.slideIndex >= 0 ? actual.slideIndex : 0);
+          }
+          return actual;
+        });
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, [modoPresentacion]);
+
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorAuth("");
+    setMensajeAuth("");
+    setEnviandoAuth(true);
+
+    if (modoRegistro) {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setErrorAuth(error.message);
+      } else if (!data.session) {
+        setMensajeAuth("Cuenta creada. Revisa tu correo para confirmar o inicia sesión.");
+        setModoRegistro(false);
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setErrorAuth("Correo o contraseña incorrectos.");
+      }
+    }
+    setEnviandoAuth(false);
+  };
+
+  const handleCerrarSesion = async () => {
+    salirDeClase();
+    await supabase.auth.signOut();
+    setHistorial([]);
+  };
+
+  const handleCrearClase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!usuario || !tituloNuevaClase.trim()) return;
+    setCreandoClase(true);
+
+    const nueva = await crearSala(tituloNuevaClase.trim(), usuario.id);
+    setHistorial((prev) => [nueva, ...prev]);
+    setTituloNuevaClase("");
+    setCreandoClase(false);
+  };
+
+  const handleEliminarClase = async (
+    e: React.MouseEvent,
+    codigo: string,
+    titulo: string
+  ) => {
+    e.stopPropagation();
+    const confirmado = window.confirm(
+      `¿Eliminar la clase "${limpiarTextoVisible(titulo)}" (${codigo})? Se borrarán todas sus preguntas y respuestas.`
+    );
+    if (!confirmado) return;
+
+    setEliminandoCodigo(codigo);
+    const ok = await eliminarSala(codigo);
+    if (ok) {
+      setHistorial((prev) => prev.filter((item) => item.codigo !== codigo));
+    }
+    setEliminandoCodigo(null);
+  };
+
+  const handleEditarClase = async (codigo: string) => {
+    setAvisoSala("");
+    setIndiceEditando(null);
+    setAbriendoCodigo(codigo);
+    try {
+      const completa = await leerSala(codigo);
+      if (completa) {
+        setMostrarQrModal(false);
+        setModoPresentacion(false);
+        setSlideVista(
+          completa.slides.length > 0 ? Math.max(0, completa.slideIndex) : -1
+        );
+        setSala(completa);
+      }
+    } finally {
+      setAbriendoCodigo(null);
+    }
+  };
+
+  const handleComenzarClase = async (codigo: string) => {
+    setAvisoSala("");
+    setIndiceEditando(null);
+    setAbriendoCodigo(codigo);
+
+    if (typeof document !== "undefined" && !document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+
+    try {
+      const completa = await leerSala(codigo);
+      if (completa) {
+        bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+        const conQr = await establecerEstadoQrSala(codigo, true);
+        setMostrarQrModal(false);
+        setSlideVista(-1);
+        setModoPresentacion(true);
+        setSala(conQr ?? { ...completa, esperandoQr: true });
+      }
+    } finally {
+      setAbriendoCodigo(null);
+    }
+  };
+
+  const enlaceEstudiante = useMemo(() => {
+    if (!sala) return "";
+    const ruta = `/estudiante?sala=${sala.codigo}`;
+    return origen ? `${origen}${ruta}` : ruta;
+  }, [sala, origen]);
+
+  const copiarEnlaceEstudiante = useCallback(() => {
+    if (!enlaceEstudiante || typeof navigator === "undefined") return;
+    void navigator.clipboard?.writeText(enlaceEstudiante).then(() => {
+      setCopiadoEnlace(true);
+      window.setTimeout(() => setCopiadoEnlace(false), 1800);
+    });
+  }, [enlaceEstudiante]);
+
+  const qrUrl = useMemo(() => {
+    if (!enlaceEstudiante) return "";
+    return `https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&data=${encodeURIComponent(
+      enlaceEstudiante
+    )}`;
+  }, [enlaceEstudiante]);
+
+  const agregarFilaEleccion = () => {
+    setElecciones((prev) => [
+      ...prev,
+      {
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        texto: "",
+        correcta: false,
+      },
+    ]);
+  };
+
+  const actualizarTextoEleccion = (id: string, texto: string) => {
+    setElecciones((prev) =>
+      prev.map((el) => (el.id === id ? { ...el, texto } : el))
+    );
+  };
+
+  const quitarFilaEleccion = (id: string) => {
+    if (objetivoVoz === id) {
+      detenerDictado();
+    }
+    setElecciones((prev) => {
+      if (prev.length <= 2) return prev;
+      return prev.filter((el) => el.id !== id);
+    });
+  };
+
+  const handleGuardarPregunta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sala || !enunciado.trim()) return;
+
+    detenerDictado();
+
+    const esCerrada = tipo === "opcion" || tipo === "test";
+    const eleccionesValidas = esCerrada
+      ? elecciones.filter((el) => el.texto.trim().length > 0)
+      : [];
+
+    if (esCerrada && eleccionesValidas.length < 2) {
+      setAvisoSala("Escribe al menos 2 opciones de respuesta.");
+      return;
+    }
+
+    const opcionesLimpias = eleccionesValidas.map((el) => el.texto.trim());
+    const correctasLimpias =
+      tipo === "test"
+        ? eleccionesValidas
+            .filter((el) => el.correcta)
+            .map((el) => el.texto.trim())
+        : [];
+
+    if (tipo === "test" && correctasLimpias.length === 0) {
+      setAvisoSala("Marca al menos una opción correcta para la pregunta Tipo test.");
+      return;
+    }
+
+    setAvisoSala("");
+    setAvisoVoz("");
+    setGuardandoSlide(true);
+
+    const configConMetricas: ConfigPregunta = {
+      ...configNueva,
+      visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
+      respuestasMultiples:
+        tipo === "nube" ? false : configNueva.respuestasMultiples,
+      modoMetricas: modoMetricasNueva,
+    };
+
+    try {
+      if (
+        indiceEditando !== null &&
+        indiceEditando >= 0 &&
+        indiceEditando < sala.slides.length
+      ) {
+        const indiceAEditar = indiceEditando;
+        bloqueoRealtimeHastaRef.current = Date.now() + 2000;
+        limpiarFormularioPregunta(tipo);
+
+        const resultado = await editarSlideSala(sala.codigo, indiceAEditar, {
+          tipo,
+          enunciado: enunciado.trim(),
+          opciones: esCerrada ? opcionesLimpias : [],
+          opcionesCorrectas: correctasLimpias,
+          config: configConMetricas,
+        });
+
+        if (resultado.sala) {
+          setSala(resultado.sala);
+          setHistorial((prev) =>
+            prev.map((h) =>
+              h.codigo === resultado.sala?.codigo ? resultado.sala : h
+            )
+          );
+        } else {
+          setAvisoSala(
+            resultado.errorMsg
+              ? `No se pudo guardar la edición: ${resultado.errorMsg}`
+              : "No se pudo guardar la edición en la base de datos."
+          );
+        }
+        return;
+      }
+
+      const actualizada = await agregarSlide(
+        sala.codigo,
+        tipo,
+        enunciado.trim(),
+        opcionesLimpias,
+        correctasLimpias,
+        configConMetricas
+      );
+      if (actualizada) {
+        setSala(actualizada);
+        setSlideVista(actualizada.slideIndex >= 0 ? actualizada.slideIndex : 0);
+        limpiarFormularioPregunta(tipo);
+        setHistorial((prev) =>
+          prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
+        );
+      } else {
+        setAvisoSala("No se pudo guardar la pregunta. Revisa la conexión con Supabase.");
+      }
+    } finally {
+      setGuardandoSlide(false);
+    }
+  };
+
+  const cambiarSlideInstantaneo = useCallback(
+    (nuevoIndice: number) => {
+      if (!sala) return;
+      setAvisoSala("");
+
+      if (modoPresentacion && nuevoIndice < 0) {
+        bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+        setSlideVista(-1);
+        setSala((prev) => (prev ? { ...prev, esperandoQr: true } : prev));
+        void establecerEstadoQrSala(sala.codigo, true).then((actualizada) => {
+          if (actualizada) setSala(actualizada);
+        });
+        return;
+      }
+
+      if (nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
+
+      const slideDestino = sala.slides[nuevoIndice];
+      bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+      setSlideVista(nuevoIndice);
+
+      setSala((prev) => {
+        if (!prev) return prev;
+        const slidesConRespaldo = prev.slides.map((s, idx) =>
+          idx === prev.slideIndex ? { ...s, respuestas: prev.respuestas } : s
+        );
+        return {
+          ...prev,
+          slideIndex: nuevoIndice,
+          slides: slidesConRespaldo,
+          esperandoQr: false,
+          pregunta: {
+            id: slideDestino.id,
+            tipo: slideDestino.tipo,
+            enunciado: slideDestino.enunciado,
+            opciones: slideDestino.opciones,
+            opcionesCorrectas: slideDestino.opcionesCorrectas ?? [],
+            config: slideDestino.config ?? CONFIG_DEFECTO,
+            abierta: slideDestino.abierta,
+            reseteadaEn: slideDestino.reseteadaEn,
+          },
+          respuestas: slideDestino.respuestas ?? [],
+        };
       });
 
-      if (!error) {
-        return {
-          codigo,
-          titulo: tituloFinal,
-          docenteId: docenteId ?? null,
-          creadaEn: Date.now(),
-          pregunta: null,
-          respuestas: [],
-          historialPreguntas: [],
-          slides: [],
-          slideIndex: -1,
-          esperandoQr: false,
-          participantesConectados: 0,
-        };
+      void seleccionarSlide(sala.codigo, nuevoIndice).then((actualizada) => {
+        if (actualizada) {
+          setSala(actualizada);
+        }
+      });
+    },
+    [sala, modoPresentacion]
+  );
+
+  const proyectarSlideEnPantallaCompleta = useCallback(
+    (nuevoIndice: number) => {
+      if (!sala || nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
+      detenerDictado();
+      setIndiceEditando(null);
+      setAvisoSala("");
+      setMostrarQrModal(false);
+      setSlideVista(nuevoIndice);
+      setModoPresentacion(true);
+      cambiarSlideInstantaneo(nuevoIndice);
+
+      if (typeof document !== "undefined" && !document.fullscreenElement) {
+        const target = presentacionRef.current ?? document.documentElement;
+        void target.requestFullscreen?.().catch(() => {});
       }
+    },
+    [sala, cambiarSlideInstantaneo, detenerDictado]
+  );
+
+  const ejecutarReordenamiento = useCallback(
+    (origenIdx: number, destinoIdx: number) => {
+      if (!sala) return;
+      const total = sala.slides.length;
+      if (
+        origenIdx < 0 ||
+        origenIdx >= total ||
+        destinoIdx < 0 ||
+        destinoIdx >= total ||
+        origenIdx === destinoIdx
+      ) {
+        return;
+      }
+
+      setAvisoSala("");
+      setIndiceEditando(null);
+      bloqueoRealtimeHastaRef.current = Date.now() + 2200;
+
+      const copia = [...sala.slides];
+      const [movida] = copia.splice(origenIdx, 1);
+      copia.splice(destinoIdx, 0, movida);
+
+      let nuevoIndiceActivo = sala.slideIndex;
+      if (sala.slideIndex === origenIdx) {
+        nuevoIndiceActivo = destinoIdx;
+      } else if (origenIdx < sala.slideIndex && destinoIdx >= sala.slideIndex) {
+        nuevoIndiceActivo = sala.slideIndex - 1;
+      } else if (origenIdx > sala.slideIndex && destinoIdx <= sala.slideIndex) {
+        nuevoIndiceActivo = sala.slideIndex + 1;
+      }
+
+      const activa = copia[nuevoIndiceActivo];
+      setSlideVista(nuevoIndiceActivo);
+      setSala((prev) =>
+        prev
+          ? {
+              ...prev,
+              slides: copia,
+              slideIndex: nuevoIndiceActivo,
+              pregunta: activa
+                ? {
+                    id: activa.id,
+                    tipo: activa.tipo,
+                    enunciado: activa.enunciado,
+                    opciones: activa.opciones,
+                    opcionesCorrectas: activa.opcionesCorrectas ?? [],
+                    config: activa.config ?? CONFIG_DEFECTO,
+                    abierta: activa.abierta,
+                    reseteadaEn: activa.reseteadaEn,
+                  }
+                : null,
+              respuestas: activa?.respuestas ?? [],
+            }
+          : prev
+      );
+
+      void reordenarSlides(sala.codigo, origenIdx, destinoIdx).then((actualizada) => {
+        if (actualizada) {
+          setSala(actualizada);
+          setHistorial((prev) =>
+            prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
+          );
+        }
+      });
+    },
+    [sala]
+  );
+
+  const totalSlides = sala?.slides.length ?? 0;
+  const indiceActual = sala ? (modoPresentacion ? slideVista : sala.slideIndex) : -1;
+
+  const irSiguiente = useCallback(() => {
+    if (!sala || totalSlides === 0) return;
+    const destino = indiceActual + 1;
+    if (destino >= 0 && destino < totalSlides) {
+      cambiarSlideInstantaneo(destino);
     }
-  }
+  }, [sala, totalSlides, indiceActual, cambiarSlideInstantaneo]);
 
-  const respaldo = generarCodigoAleatorio(4);
-  await supabase.from("salas").upsert({
-    codigo: respaldo,
-    titulo: tituloFinal,
-    docente_id: docenteId ?? null,
-    pregunta: payloadInicial,
-  });
-  return {
-    codigo: respaldo,
-    titulo: tituloFinal,
-    docenteId: docenteId ?? null,
-    creadaEn: Date.now(),
-    pregunta: null,
-    respuestas: [],
-    historialPreguntas: [],
-    slides: [],
-    slideIndex: -1,
-    esperandoQr: false,
-    participantesConectados: 0,
-  };
-}
-
-export async function eliminarSala(codigo: string): Promise<boolean> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio) return false;
-
-  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
-  const { error } = await supabase
-    .from("salas")
-    .delete()
-    .eq("codigo", codigoLimpio);
-
-  return !error;
-}
-
-export async function leerSala(codigo: string): Promise<Sala | null> {
-  return armarSalaCompleta(codigo);
-}
-
-export async function agregarSlide(
-  codigo: string,
-  tipo: TipoPregunta,
-  enunciado: string,
-  opciones: string[] = [],
-  opcionesCorrectas: string[] = [],
-  config: ConfigPregunta = CONFIG_DEFECTO
-): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual || !enunciado.trim()) return null;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const tieneOpciones = tipo === "opcion" || tipo === "test";
-  const configNormalizada = normalizarConfig(config, tipo);
-
-  const nuevoSlide: SlidePregunta = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    tipo,
-    enunciado: enunciado.trim(),
-    opciones: tieneOpciones ? opciones : [],
-    opcionesCorrectas: tieneOpciones ? opcionesCorrectas : [],
-    config: configNormalizada,
-    abierta: true,
-    respuestas: [],
-  };
-
-  const slidesActualizados = [...actual.slides, nuevoSlide];
-  const nuevoIndice = actual.slideIndex >= 0 ? actual.slideIndex : 0;
-  const activa = slidesActualizados[nuevoIndice];
-
-  const preguntaActiva: PreguntaActiva = {
-    id: activa.id,
-    tipo: activa.tipo,
-    enunciado: activa.enunciado,
-    opciones: activa.opciones,
-    opcionesCorrectas: activa.opcionesCorrectas ?? [],
-    config: normalizarConfig(activa.config, activa.tipo),
-    abierta: activa.abierta,
-    reseteadaEn: activa.reseteadaEn,
-  };
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActiva,
-        slidesActualizados,
-        nuevoIndice,
-        actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-  return armarSalaCompleta(codigoLimpio);
-}
-
-export async function editarSlideSala(
-  codigo: string,
-  indiceAEditar: number,
-  datos: {
-    tipo: TipoPregunta;
-    enunciado: string;
-    opciones: string[];
-    opcionesCorrectas: string[];
-    config: ConfigPregunta;
-  }
-): Promise<{ sala: Sala | null; errorMsg?: string }> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual) return { sala: null, errorMsg: "No se encontró la sala." };
-  if (indiceAEditar < 0 || indiceAEditar >= actual.slides.length) {
-    return { sala: actual, errorMsg: "Índice de pregunta fuera de rango." };
-  }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const tieneOpciones = datos.tipo === "opcion" || datos.tipo === "test";
-  const configNormalizada = normalizarConfig(datos.config, datos.tipo);
-
-  const slidesActualizados = actual.slides.map((s, idx) => {
-    const respuestasPropias = clonarRespuestasDeSlide(s.respuestas, s.id);
-    if (idx !== indiceAEditar) {
-      return { ...s, respuestas: respuestasPropias };
+  const irAnterior = useCallback(() => {
+    if (!sala) return;
+    if (modoPresentacion) {
+      if (indiceActual === 0) {
+        cambiarSlideInstantaneo(-1);
+        return;
+      }
+      if (indiceActual > 0) {
+        cambiarSlideInstantaneo(indiceActual - 1);
+      }
+      return;
     }
-    const cambioDeTipo = s.tipo !== datos.tipo;
-    return {
-      ...s,
-      tipo: datos.tipo,
-      enunciado: datos.enunciado.trim(),
-      opciones: tieneOpciones ? datos.opciones : [],
-      opcionesCorrectas: datos.tipo === "test" ? datos.opcionesCorrectas : [],
-      config: configNormalizada,
-      respuestas: cambioDeTipo ? [] : respuestasPropias,
+    if (indiceActual > 0) {
+      cambiarSlideInstantaneo(indiceActual - 1);
+    }
+  }, [sala, modoPresentacion, indiceActual, cambiarSlideInstantaneo]);
+
+  useEffect(() => {
+    if (!sala) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (mostrarQrModal) {
+          setMostrarQrModal(false);
+          return;
+        }
+        if (indiceEditando !== null) {
+          e.preventDefault();
+          limpiarFormularioPregunta();
+          return;
+        }
+        if (modoPresentacion) {
+          e.preventDefault();
+          salirPresentacion();
+          return;
+        }
+        e.preventDefault();
+        salirDeClase();
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (
+        e.key === "ArrowRight" ||
+        e.key === "PageDown" ||
+        (modoPresentacion && (e.key === "ArrowDown" || e.key === " "))
+      ) {
+        e.preventDefault();
+        irSiguiente();
+      } else if (
+        e.key === "ArrowLeft" ||
+        e.key === "PageUp" ||
+        (modoPresentacion && e.key === "ArrowUp")
+      ) {
+        e.preventDefault();
+        irAnterior();
+      }
     };
-  });
 
-  const indiceActivo =
-    actual.slideIndex >= 0 && actual.slideIndex < slidesActualizados.length
-      ? actual.slideIndex
-      : 0;
-  const slideActiva = slidesActualizados[indiceActivo];
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    sala,
+    mostrarQrModal,
+    indiceEditando,
+    limpiarFormularioPregunta,
+    modoPresentacion,
+    salirPresentacion,
+    salirDeClase,
+    irSiguiente,
+    irAnterior,
+  ]);
 
-  const preguntaActiva: PreguntaActiva = {
-    id: slideActiva.id,
-    tipo: slideActiva.tipo,
-    enunciado: slideActiva.enunciado,
-    opciones: slideActiva.opciones,
-    opcionesCorrectas: slideActiva.opcionesCorrectas ?? [],
-    config: normalizarConfig(slideActiva.config, slideActiva.tipo),
-    abierta: slideActiva.abierta,
-    reseteadaEn: slideActiva.reseteadaEn,
-  };
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActiva,
-        slidesActualizados,
-        indiceActivo,
-        actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) {
-    return { sala: null, errorMsg: error.message };
-  }
-
-  const refrescada = await armarSalaCompleta(codigoLimpio);
-  return { sala: refrescada };
-}
-
-export async function seleccionarSlide(
-  codigo: string,
-  nuevoIndice: number
-): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual || actual.slides.length === 0) return actual;
-  if (nuevoIndice < 0 || nuevoIndice >= actual.slides.length) return actual;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const slidesConRespaldo = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? {
-          ...s,
-          respuestas: clonarRespuestasDeSlide(actual.respuestas, s.id),
-        }
-      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
-  );
-
-  const destino = slidesConRespaldo[nuevoIndice];
-  const respuestasDestino = clonarRespuestasDeSlide(
-    destino.respuestas,
-    destino.id
-  );
-
-  const preguntaActiva: PreguntaActiva = {
-    id: destino.id,
-    tipo: destino.tipo,
-    enunciado: destino.enunciado,
-    opciones: destino.opciones,
-    opcionesCorrectas: destino.opcionesCorrectas ?? [],
-    config: normalizarConfig(destino.config, destino.tipo),
-    abierta: destino.abierta,
-    reseteadaEn: destino.reseteadaEn,
-  };
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActiva,
-        slidesConRespaldo,
-        nuevoIndice,
-        actual.historialPreguntas,
-        false,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-
-  return {
-    ...actual,
-    pregunta: preguntaActiva,
-    respuestas: respuestasDestino,
-    slides: slidesConRespaldo,
-    slideIndex: nuevoIndice,
-    esperandoQr: false,
-    participantesConectados: Object.keys(conectadosMapa).length,
-  };
-}
-
-export async function eliminarSlide(
-  codigo: string,
-  indiceAEliminar: number
-): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual || indiceAEliminar < 0 || indiceAEliminar >= actual.slides.length) {
-    return actual;
-  }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const restantes = actual.slides.filter((_, idx) => idx !== indiceAEliminar);
-
-  if (restantes.length === 0) {
-    const { error } = await supabase
-      .from("salas")
-      .update({
-        pregunta: construirPayloadPregunta(
-          null,
-          [],
-          -1,
-          actual.historialPreguntas,
-          actual.esperandoQr,
-          conectadosMapa
-        ),
-      })
-      .eq("codigo", codigoLimpio);
-    if (error) return null;
-    return armarSalaCompleta(codigoLimpio);
-  }
-
-  const nuevoIndice = Math.min(actual.slideIndex, restantes.length - 1);
-  const destino = restantes[nuevoIndice];
-
-  const preguntaActiva: PreguntaActiva = {
-    id: destino.id,
-    tipo: destino.tipo,
-    enunciado: destino.enunciado,
-    opciones: destino.opciones,
-    opcionesCorrectas: destino.opcionesCorrectas ?? [],
-    config: normalizarConfig(destino.config, destino.tipo),
-    abierta: destino.abierta,
-    reseteadaEn: destino.reseteadaEn,
-  };
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActiva,
-        restantes,
-        nuevoIndice,
-        actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-  return armarSalaCompleta(codigoLimpio);
-}
-
-export async function lanzarPregunta(
-  codigo: string,
-  tipo: TipoPregunta,
-  enunciado: string,
-  opciones: string[] = [],
-  opcionesCorrectas: string[] = [],
-  config: ConfigPregunta = CONFIG_DEFECTO
-): Promise<Sala | null> {
-  const conSlide = await agregarSlide(
-    codigo,
-    tipo,
-    enunciado,
-    opciones,
-    opcionesCorrectas,
-    config
-  );
-  if (!conSlide) return null;
-  return seleccionarSlide(codigo, conSlide.slides.length - 1);
-}
-
-export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual?.pregunta) return actual;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const cerrada: PreguntaActiva = {
-    ...actual.pregunta,
-    abierta: false,
-  };
-
-  const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? {
-          ...s,
-          abierta: false,
-          respuestas: clonarRespuestasDeSlide(actual.respuestas, s.id),
-        }
-      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
-  );
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        cerrada,
-        slidesActualizados,
-        actual.slideIndex,
-        actual.historialPreguntas,
-        false,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-  return armarSalaCompleta(codigoLimpio);
-}
-
-export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio) return null;
-
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual) return null;
-
-  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const marcaReseteo = Date.now();
-
-  const preguntaReabierta: PreguntaActiva | null = actual.pregunta
-    ? { ...actual.pregunta, abierta: true, reseteadaEn: marcaReseteo }
-    : null;
-
-  const slidesReseteados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
-      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
-  );
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaReabierta,
-        slidesReseteados,
-        actual.slideIndex,
-        actual.historialPreguntas,
-        false,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-
-  return {
-    ...actual,
-    pregunta: preguntaReabierta,
-    respuestas: [],
-    slides: slidesReseteados,
-    esperandoQr: false,
-    participantesConectados: Object.keys(conectadosMapa).length,
-  };
-}
-
-export async function enviarRespuesta(
-  codigo: string,
-  valor: string,
-  nombre = "Estudiante",
-  valoresSeleccionados?: string[],
-  comentario?: string
-): Promise<Sala | null> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  const limpia = valor.trim();
-  const comentarioLimpio = comentario?.trim() || undefined;
-  if (!limpia && (!valoresSeleccionados || valoresSeleccionados.length === 0)) {
-    return null;
-  }
-
-  const actual = await armarSalaCompleta(codigoLimpio);
-  if (!actual?.pregunta || !actual.pregunta.abierta || actual.esperandoQr) {
-    return actual;
-  }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
-  const slideActiva = actual.slides[actual.slideIndex];
-  const slideIdActual = slideActiva?.id ?? actual.pregunta.id;
-
-  const listaValores =
-    valoresSeleccionados && valoresSeleccionados.length > 0
-      ? valoresSeleccionados.map((v) => v.trim()).filter(Boolean)
-      : [limpia];
-
-  const nuevasRespuestas: Respuesta[] = listaValores.map((val, i) => ({
-    id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-    nombre: nombre.trim() || "Estudiante",
-    valor: val,
-    valores: listaValores.length > 1 ? listaValores : undefined,
-    comentario: i === 0 ? comentarioLimpio : undefined,
-    ts: Date.now() + i,
-    slideId: slideIdActual,
-  }));
-
-  for (let i = 0; i < listaValores.length; i++) {
-    await supabase.from("respuestas").insert({
-      sala_codigo: codigoLimpio,
-      nombre: nombre.trim() || "Estudiante",
-      valor: serializarValorConComentario(
-        listaValores[i],
-        i === 0 ? comentarioLimpio : undefined
-      ),
-    });
-  }
-
-  const baseSlide = clonarRespuestasDeSlide(
-    slideActiva?.respuestas ?? actual.respuestas,
-    slideIdActual
-  );
-  const respuestasDelSlide = [...baseSlide, ...nuevasRespuestas];
-
-  const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, respuestas: respuestasDelSlide }
-      : { ...s, respuestas: clonarRespuestasDeSlide(s.respuestas, s.id) }
-  );
-
-  const { error } = await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        actual.pregunta,
-        slidesActualizados,
-        actual.slideIndex,
-        actual.historialPreguntas,
-        false,
-        conectadosMapa
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-
-  if (error) return null;
-
-  return {
-    ...actual,
-    respuestas: respuestasDelSlide,
-    slides: slidesActualizados,
-    participantesConectados: Object.keys(conectadosMapa).length,
-  };
-}
-
-export function suscribirSala(
-  codigo: string,
-  onCambio: (sala: Sala | null) => void
-): () => void {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  let activo = true;
-
-  const refrescar = async () => {
-    if (!activo) return;
-    const actualizada = await armarSalaCompleta(codigoLimpio);
-    if (activo) onCambio(actualizada);
-  };
-
-  const canal = supabase
-    .channel(`sala-${codigoLimpio}`)
-    .on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "salas",
-        filter: `codigo=eq.${codigoLimpio}`,
-      },
-      () => {
-        void refrescar();
+  const handleEliminarSlide = async (indice: number) => {
+    if (!sala || guardandoSlide) return;
+    setAvisoSala("");
+    if (indiceEditando === indice) {
+      limpiarFormularioPregunta();
+    } else if (indiceEditando !== null && indiceEditando > indice) {
+      setIndiceEditando(indiceEditando - 1);
+    }
+    setGuardandoSlide(true);
+    try {
+      const actualizada = await eliminarSlide(sala.codigo, indice);
+      if (actualizada) {
+        setSala(actualizada);
+        setSlideVista(
+          actualizada.slides.length > 0 ? Math.max(0, actualizada.slideIndex) : -1
+        );
+        setHistorial((prev) =>
+          prev.map((h) => (h.codigo === actualizada.codigo ? actualizada : h))
+        );
       }
-    )
-    .on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "respuestas",
-        filter: `sala_codigo=eq.${codigoLimpio}`,
-      },
-      () => {
-        void refrescar();
-      }
-    )
-    .subscribe();
-
-  return () => {
-    activo = false;
-    void supabase.removeChannel(canal);
+    } finally {
+      setGuardandoSlide(false);
+    }
   };
+
+  const handleCerrar = async () => {
+    if (!sala) return;
+    const actualizada = await cerrarPregunta(sala.codigo);
+    if (actualizada) {
+      setSala(actualizada);
+      if ((actualizada.pregunta?.opcionesCorrectas?.length ?? 0) > 0) {
+        setRevelarTest(true);
+      }
+    }
+  };
+
+  const handleResetearRespuestas = async () => {
+    if (!sala || reseteando) return;
+    const confirmado = window.confirm(
+      "¿Borrar todas las respuestas de esta pregunta y volver a abrir la votación desde cero?"
+    );
+    if (!confirmado) return;
+
+    setAvisoSala("");
+    setReseteando(true);
+    setRevelarTest(false);
+    bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+
+    const marcaReseteo = Date.now();
+    setSala((prev) =>
+      prev
+        ? {
+            ...prev,
+            respuestas: [],
+            esperandoQr: false,
+            pregunta: prev.pregunta
+              ? { ...prev.pregunta, abierta: true, reseteadaEn: marcaReseteo }
+              : null,
+            slides: prev.slides.map((s, idx) =>
+              idx === prev.slideIndex
+                ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
+                : s
+            ),
+          }
+        : prev
+    );
+
+    try {
+      const actualizada = await resetearRespuestas(sala.codigo);
+      if (actualizada) {
+        setSala(actualizada);
+      } else {
+        setAvisoSala("No se pudieron borrar las respuestas en la base de datos.");
+      }
+    } finally {
+      setReseteando(false);
+    }
+  };
+
+  const conteoPalabras = useMemo(() => {
+    if (!sala?.pregunta) return [];
+    const mapa = new Map<string, number>();
+    for (const r of sala.respuestas) {
+      const clave = limpiarTextoVisible(r.valor.trim());
+      if (!clave) continue;
+      mapa.set(clave, (mapa.get(clave) ?? 0) + 1);
+    }
+    return Array.from(mapa.entries()).sort((a, b) => b[1] - a[1]);
+  }, [sala]);
+
+  const conteoOpciones = useMemo(() => {
+    if (!sala?.pregunta || sala.pregunta.tipo === "nube") return [];
+    const correctasSet = new Set(
+      (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+    );
+    const base = sala.pregunta.opciones.map((op, idx) => ({
+      opcion: limpiarTextoVisible(op),
+      votos: 0,
+      esCorrecta: correctasSet.has(op.trim().toLowerCase()),
+      color: PALETA_DONUT[idx % PALETA_DONUT.length],
+    }));
+    for (const r of sala.respuestas) {
+      const hallado = base.find(
+        (item) =>
+          item.opcion.toLowerCase() ===
+          limpiarTextoVisible(r.valor.trim()).toLowerCase()
+      );
+      if (hallado) {
+        hallado.votos += 1;
+      }
+    }
+    return base;
+  }, [sala]);
+
+  const comentariosRecibidos = useMemo(() => {
+    if (!sala?.respuestas) return [];
+    return sala.respuestas.filter((r) => Boolean(r.comentario && r.comentario.trim()));
+  }, [sala]);
+
+  const tieneClaveCorrecta =
+    (sala?.pregunta?.opcionesCorrectas?.length ?? 0) > 0;
+
+  const resumenTest = useMemo(() => {
+    if (!sala?.pregunta || !tieneClaveCorrecta) return null;
+    const correctasSet = new Set(
+      (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
+    );
+    const total = sala.respuestas.length;
+    const aciertos = sala.respuestas.filter((r) =>
+      correctasSet.has(r.valor.trim().toLowerCase())
+    ).length;
+    const pctAciertos = total > 0 ? Math.round((aciertos / total) * 100) : 0;
+    return { total, aciertos, pctAciertos };
+  }, [sala, tieneClaveCorrecta]);
+
+  if (verificandoAuth) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-white text-[#14284b]">
+        Verificando sesión...
+      </main>
+    );
+  }
+
+  // VISTA 1: INICIO DE SESIÓN DEL DOCENTE
+  if (!usuario) {
+    return (
+      <main className="min-h-screen bg-white text-[#14284b] flex flex-col justify-between">
+        <header className="w-full max-w-6xl mx-auto px-6 py-4 flex items-center justify-between border-b border-slate-100">
+          <Link href="/" className="flex items-center gap-3">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY MENTOR"
+              className="h-12 w-auto object-contain mix-blend-multiply"
+            />
+            <span className="font-extrabold tracking-wide text-lg text-[#14284b]">
+              TRIXY MENTOR
+            </span>
+          </Link>
+          <Link
+            href="/"
+            className="text-sm font-semibold text-slate-600 hover:text-[#14284b]"
+          >
+            Volver al inicio
+          </Link>
+        </header>
+
+        <section className="w-full max-w-md mx-auto px-6 py-10">
+          <div className="text-center mb-6">
+            <span className="inline-block bg-[#7a1c2e]/10 text-[#7a1c2e] text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-3">
+              Acceso Docente
+            </span>
+            <h1 className="text-2xl font-extrabold text-[#14284b]">
+              {modoRegistro ? "Crear cuenta docente" : "Inicia sesión para ver tus clases"}
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Tus clases y preguntas quedarán guardadas solo en tu historial.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleAuth}
+            className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
+          >
+            <div>
+              <label className="block text-sm font-semibold mb-1">
+                Correo electrónico
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="docente@universidad.edu"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#7a1c2e]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-1">
+                Contraseña
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#7a1c2e]"
+              />
+            </div>
+
+            {errorAuth && (
+              <p className="text-xs font-medium text-rose-600 bg-rose-50 p-2.5 rounded-lg">
+                {errorAuth}
+              </p>
+            )}
+
+            {mensajeAuth && (
+              <p className="text-xs font-medium text-emerald-700 bg-emerald-50 p-2.5 rounded-lg">
+                {mensajeAuth}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={enviandoAuth}
+              className="w-full py-3 px-4 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white font-bold text-sm transition disabled:opacity-60"
+            >
+              {enviandoAuth
+                ? "Procesando..."
+                : modoRegistro
+                ? "Registrarme"
+                : "Entrar a mis clases"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setModoRegistro(!modoRegistro);
+                setErrorAuth("");
+                setMensajeAuth("");
+              }}
+              className="w-full text-xs font-semibold text-[#7a1c2e] hover:underline pt-1"
+            >
+              {modoRegistro
+                ? "¿Ya tienes cuenta? Inicia sesión aquí"
+                : "¿Primera vez? Crea tu cuenta de docente"}
+            </button>
+          </form>
+        </section>
+
+        <footer className="text-center py-4 px-6 text-xs text-slate-500 border-t border-slate-100">
+          TRIXY MENTOR · Aula Interactiva en Tiempo Real
+        </footer>
+      </main>
+    );
+  }
+
+  // VISTA 2: HISTORIAL ENLISTADO DE CLASES
+  if (!sala) {
+    return (
+      <main className="min-h-screen bg-slate-50/60 text-[#14284b] flex flex-col justify-between">
+        <header className="w-full bg-white border-b border-slate-200">
+          <div className="max-w-6xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+            <Link href="/" className="flex items-center gap-3">
+              <img
+                src="/logo-trixy.png"
+                alt="TRIXY MENTOR"
+                className="h-11 w-auto object-contain mix-blend-multiply"
+              />
+              <div>
+                <span className="font-extrabold tracking-wide text-lg text-[#14284b] block leading-tight">
+                  TRIXY MENTOR
+                </span>
+                <span className="text-xs text-slate-500">{usuario.email}</span>
+              </div>
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleCerrarSesion}
+              className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Cerrar sesión
+            </button>
+          </div>
+        </header>
+
+        <section className="w-full max-w-6xl mx-auto px-6 py-8 flex-1 space-y-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
+              Mis clases
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Usa <strong>Editar</strong> para armar o borrar preguntas, o{" "}
+              <strong>Comenzar clase</strong> para proyectar en pantalla completa con el QR inicial.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleCrearClase}
+            className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 shadow-sm"
+          >
+            <input
+              type="text"
+              required
+              value={tituloNuevaClase}
+              onChange={(e) => setTituloNuevaClase(e.target.value)}
+              placeholder="Nombre de la clase (ej. Psicología Médica - Semana 4)"
+              className="flex-1 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-sm focus:bg-white focus:outline-none focus:border-[#7a1c2e]"
+            />
+            <button
+              type="submit"
+              disabled={creandoClase}
+              className="px-6 py-2.5 rounded-xl bg-[#7a1c2e] hover:bg-[#5e1322] text-white font-bold text-sm transition shrink-0 disabled:opacity-60"
+            >
+              {creandoClase ? "Creando..." : "+ Nueva clase"}
+            </button>
+          </form>
+
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Clases guardadas ({historial.length})
+              </h2>
+            </div>
+
+            {cargandoHistorial ? (
+              <p className="text-sm text-slate-500 p-6">Cargando tus clases...</p>
+            ) : historial.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Aún no tienes clases guardadas. Crea tu primera clase arriba para comenzar.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {historial.map((item) => {
+                  const cargandoEsta = abriendoCodigo === item.codigo;
+                  return (
+                    <div
+                      key={item.codigo}
+                      className="px-5 py-4 hover:bg-slate-50/80 transition flex flex-wrap items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <span className="text-xs font-extrabold tracking-widest uppercase px-2.5 py-1.5 rounded-lg bg-[#14284b]/10 text-[#14284b] shrink-0">
+                          {item.codigo}
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-base text-[#14284b] truncate">
+                            {limpiarTextoVisible(item.titulo)}
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {item.slides.length}{" "}
+                            {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
+                            {new Date(item.creadaEn).toLocaleDateString()}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={cargandoEsta}
+                          onClick={() => void handleEditarClase(item.codigo)}
+                          className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-[#14284b] text-xs font-bold hover:bg-slate-100 transition disabled:opacity-50"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cargandoEsta}
+                          onClick={() => void handleComenzarClase(item.codigo)}
+                          className="px-4 py-2 rounded-xl bg-[#14284b] text-white text-xs font-bold hover:bg-[#0d1b33] transition disabled:opacity-50"
+                        >
+                          {cargandoEsta ? "Abriendo..." : "▶ Comenzar clase"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={eliminandoCodigo === item.codigo}
+                          onClick={(e) =>
+                            handleEliminarClase(e, item.codigo, item.titulo)
+                          }
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200/80 transition disabled:opacity-50"
+                        >
+                          {eliminandoCodigo === item.codigo ? "..." : "Eliminar"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <footer className="text-center py-4 px-6 text-xs text-slate-500 border-t border-slate-100 bg-white">
+          TRIXY MENTOR · Aula Interactiva en Tiempo Real
+        </footer>
+      </main>
+    );
+  }
+
+  // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN EN PANTALLA COMPLETA)
+  const tituloClaseLimpio = limpiarTextoVisible(sala.titulo);
+  const enunciadoLimpio = sala.pregunta
+    ? limpiarTextoVisible(sala.pregunta.enunciado)
+    : "";
+  const esDiapositivaQr = modoPresentacion && indiceActual === -1;
+  const tieneAnterior = modoPresentacion ? indiceActual >= 0 : indiceActual > 0;
+  const tieneSiguiente = indiceActual < totalSlides - 1 && totalSlides > 0;
+  const totalVotosOpciones = conteoOpciones.reduce((acc, item) => acc + item.votos, 0);
+  const mostrarSolucionTest =
+    tieneClaveCorrecta && (revelarTest || !sala.pregunta?.abierta);
+  const visualizacionActiva: TipoVisualizacion =
+    sala.pregunta?.tipo === "nube" ? "nube" : visualizacionVista;
+  const estaEditando = indiceEditando !== null;
+  const puedeEditarActual =
+    sala.slideIndex >= 0 && sala.slideIndex < sala.slides.length;
+
+  const radioDonut = modoPresentacion ? 104 : 74;
+  const grosorDonut = modoPresentacion ? 30 : 24;
+  const viewBoxDonut = modoPresentacion ? "0 0 256 256" : "0 0 192 192";
+  const centroDonut = modoPresentacion ? 128 : 96;
+  const circunferenciaDonut = 2 * Math.PI * radioDonut;
+  let acumuladoOffset = 0;
+
+  const renderMetrica = (votos: number, pct: number) => {
+    const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
+    if (modoMetricasVista === "porcentaje") {
+      return (
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg font-black text-[#14284b] shrink-0"
+              : "text-xs font-black text-[#14284b] shrink-0"
+          }
+        >
+          {pct}%
+        </span>
+      );
+    }
+    if (modoMetricasVista === "conteo") {
+      return (
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg font-black text-[#14284b] shrink-0"
+              : "text-xs font-black text-[#14284b] shrink-0"
+          }
+        >
+          {etiquetaVotos}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-baseline gap-1.5 shrink-0">
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg font-black text-[#14284b]"
+              : "text-xs font-black text-[#14284b]"
+          }
+        >
+          {pct}%
+        </span>
+        <span
+          className={
+            modoPresentacion
+              ? "text-sm font-bold text-slate-500"
+              : "text-[11px] font-bold text-slate-500"
+          }
+        >
+          · {etiquetaVotos}
+        </span>
+      </span>
+    );
+  };
+
+  return (
+    <main
+      ref={presentacionRef}
+      className={
+        modoPresentacion
+          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-slate-50 text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col"
+          : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
+      }
+    >
+      <div
+        className={
+          modoPresentacion
+            ? "w-full flex-1 flex flex-col space-y-4"
+            : "max-w-7xl mx-auto space-y-4"
+        }
+      >
+        {avisoSala && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold px-4 py-2.5 rounded-xl">
+            {avisoSala}
+          </div>
+        )}
+
+        {/* BARRA SUPERIOR LIMPIA Y SIN CORTES */}
+        <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {!modoPresentacion && (
+              <button
+                type="button"
+                onClick={salirDeClase}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-[#14284b] hover:bg-slate-100 transition shrink-0"
+              >
+                ← Clases
+              </button>
+            )}
+            <div className="min-w-0 flex items-center gap-2.5">
+              <h1 className="text-base sm:text-lg font-extrabold text-[#14284b] truncate">
+                {tituloClaseLimpio}
+              </h1>
+              <span className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-slate-100 text-[#14284b] border border-slate-200 shrink-0">
+                {sala.codigo}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {!esDiapositivaQr && (
+              <button
+                type="button"
+                onClick={() => setMostrarQrModal(true)}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition whitespace-nowrap"
+              >
+                Mostrar QR
+              </button>
+            )}
+
+            {modoPresentacion ? (
+              <button
+                type="button"
+                onClick={salirPresentacion}
+                className="px-3.5 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition whitespace-nowrap"
+              >
+                Salir (Esc)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={activarPresentacion}
+                className="px-3.5 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition whitespace-nowrap"
+              >
+                ▶ Presentar
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* RIEL SUPERIOR DE PREGUNTAS (CON ARRASTRE PARA REORDENAR) */}
+        {!modoPresentacion && (
+          <section
+            aria-label="Preguntas de la clase"
+            className="bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                Preguntas de la clase ({totalSlides})
+              </span>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">
+                Arrastra desde ⋮⋮ hacia los lados para cambiar el orden · Clic para ver o proyectar
+              </span>
+            </div>
+
+            {totalSlides === 0 ? (
+              <p className="text-xs text-slate-500 py-1">
+                Aún no hay preguntas. Crea la primera en el panel de la derecha.
+              </p>
+            ) : (
+              <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+                {sala.slides.map((item, idx) => {
+                  const activa = idx === sala.slideIndex;
+                  const editandoEsta = idx === indiceEditando;
+                  const arrastrandoEsta = idx === indiceArrastrando;
+                  const destinoEste =
+                    idx === indiceDestinoArrastre &&
+                    indiceArrastrando !== null &&
+                    indiceArrastrando !== idx;
+                  const etiquetaTipo =
+                    item.tipo === "nube"
+                      ? "Nube"
+                      : item.tipo === "test"
+                      ? "Test"
+                      : "Encuesta";
+
+                  return (
+                    <div
+                      key={item.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setIndiceArrastrando(idx);
+                        setIndiceDestinoArrastre(idx);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", String(idx));
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (indiceDestinoArrastre !== idx) {
+                          setIndiceDestinoArrastre(idx);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const desdeTexto = e.dataTransfer.getData("text/plain");
+                        const origenIdx =
+                          indiceArrastrando !== null
+                            ? indiceArrastrando
+                            : Number.parseInt(desdeTexto, 10);
+                        if (!Number.isNaN(origenIdx) && origenIdx !== idx) {
+                          ejecutarReordenamiento(origenIdx, idx);
+                        }
+                        setIndiceArrastrando(null);
+                        setIndiceDestinoArrastre(null);
+                      }}
+                      onDragEnd={() => {
+                        setIndiceArrastrando(null);
+                        setIndiceDestinoArrastre(null);
+                      }}
+                      className={`group flex items-center gap-1.5 rounded-xl border px-2 py-2 min-w-[235px] max-w-[295px] shrink-0 transition ${
+                        arrastrandoEsta
+                          ? "opacity-60 scale-[0.98] border-dashed border-[#14284b] bg-slate-100"
+                          : destinoEste
+                          ? "border-2 border-[#7a1c2e] bg-[#7a1c2e]/5 ring-2 ring-[#7a1c2e]/20"
+                          : editandoEsta
+                          ? "bg-amber-50/90 border-amber-400 shadow-2xs"
+                          : activa
+                          ? "bg-[#7a1c2e]/8 border-[#7a1c2e] shadow-2xs"
+                          : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/80"
+                      }`}
+                    >
+                      <span
+                        title="Arrastra para mover a otro lugar"
+                        aria-label={`Arrastrar pregunta ${idx + 1}`}
+                        className="px-1 py-1 rounded-md text-slate-400 group-hover:text-[#14284b] cursor-grab active:cursor-grabbing select-none text-xs font-black tracking-tighter shrink-0"
+                      >
+                        ⋮⋮
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => cambiarSlideInstantaneo(idx)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                            activa
+                              ? "bg-[#7a1c2e] text-white"
+                              : "bg-white text-[#14284b] border border-slate-200"
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#14284b] truncate">
+                            {limpiarTextoVisible(item.enunciado)}
+                          </p>
+                          <p className="text-[10px] text-slate-500 truncate">
+                            {etiquetaTipo} · {(item.respuestas ?? []).length} resp.
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => iniciarEdicionSlide(idx)}
+                        title="Editar esta pregunta"
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition shrink-0 ${
+                          editandoEsta
+                            ? "bg-amber-500 text-white border-amber-500"
+                            : "bg-white border-slate-200 text-slate-600 hover:text-[#14284b] hover:bg-slate-100"
+                        }`}
+                      >
+                        Editar
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => proyectarSlideEnPantallaCompleta(idx)}
+                        title="Proyectar esta pregunta en pantalla completa"
+                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-[#14284b] hover:bg-[#14284b] hover:text-white hover:border-[#14284b] transition shrink-0"
+                      >
+                        Ver
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={guardandoSlide}
+                        onClick={() => void handleEliminarSlide(idx)}
+                        title="Eliminar pregunta"
+                        className="w-6 h-6 rounded-lg text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition shrink-0"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ZONA PRINCIPAL: ESCENARIO IZQUIERDO + CREADOR/EDITOR DERECHO */}
+        <div
+          className={
+            modoPresentacion
+              ? "w-full flex-1 flex flex-col"
+              : "grid lg:grid-cols-12 gap-4 items-start"
+          }
+        >
+          {/* COLUMNA IZQUIERDA: PREGUNTA ACTIVA Y RESULTADOS COMPACTOS */}
+          <div
+            className={
+              modoPresentacion
+                ? "w-full flex-1 flex flex-col"
+                : "lg:col-span-7 flex flex-col gap-3.5"
+            }
+          >
+            <section
+              className={
+                modoPresentacion
+                  ? "bg-white px-6 py-6 sm:px-10 sm:py-7 rounded-2xl border border-slate-200 shadow-2xs space-y-5 flex-1 flex flex-col"
+                  : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
+                    {esDiapositivaQr
+                      ? "Ingreso · QR"
+                      : totalSlides > 0
+                      ? `Pregunta ${Math.max(0, indiceActual) + 1} de ${totalSlides}`
+                      : "Sin preguntas"}
+                  </span>
+
+                  {!esDiapositivaQr && sala.pregunta && (
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                        sala.pregunta.abierta
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {sala.pregunta.abierta ? "En vivo" : "Cerrada"}
+                    </span>
+                  )}
+
+                  {!esDiapositivaQr && (
+                    <span className="text-xs font-bold text-slate-500 ml-1">
+                      {sala.respuestas.length}{" "}
+                      {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
+                    <div
+                      role="group"
+                      aria-label="Estilo de gráfica"
+                      className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("donut")}
+                        title="Gráfico Donut"
+                        aria-label="Gráfico Donut"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "donut"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="12" cy="12" r="7.5" />
+                          <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("barras")}
+                        title="Gráfico de Barras"
+                        aria-label="Gráfico de Barras"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "barras"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="4" y="10" width="3.5" height="9" rx="1" />
+                          <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
+                          <rect x="16.5" y="13" width="3.5" height="6" rx="1" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setVisualizacionVista("nube")}
+                        title="Nube de palabras"
+                        aria-label="Nube de palabras"
+                        className={`p-1.5 rounded-lg transition ${
+                          visualizacionVista === "nube"
+                            ? "bg-white text-[#14284b] shadow-2xs"
+                            : "text-slate-500 hover:text-[#14284b]"
+                        }`}
+                      >
+                        <svg
+                          className="w-3.5 h-3.5"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
+                          <path d="M9.5 14h5" />
+                        </svg>
+                      </button>
+                    </div>
+                  )}
+
+                  {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+                      {(
+                        [
+                          { id: "porcentaje", label: "%" },
+                          { id: "conteo", label: "#" },
+                          { id: "ambos", label: "Ambos" },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setModoMetricasVista(m.id)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                            modoMetricasVista === m.id
+                              ? "bg-white text-[#14284b] shadow-2xs"
+                              : "text-slate-500 hover:text-[#14284b]"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {!esDiapositivaQr && tieneClaveCorrecta && (
+                    <button
+                      type="button"
+                      onClick={() => setRevelarTest((v) => !v)}
+                      className="px-2.5 py-1 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 transition"
+                    >
+                      {mostrarSolucionTest ? "Ocultar" : "Revelar"}
+                    </button>
+                  )}
+
+                  {!esDiapositivaQr && sala.pregunta && sala.respuestas.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={reseteando}
+                      onClick={() => void handleResetearRespuestas()}
+                      className="px-2.5 py-1 rounded-xl border border-amber-300 bg-amber-50/80 text-amber-800 text-[11px] font-bold hover:bg-amber-100 transition disabled:opacity-50"
+                    >
+                      {reseteando ? "..." : "Resetear"}
+                    </button>
+                  )}
+
+                  {!esDiapositivaQr && sala.pregunta?.abierta && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCerrar()}
+                      className="px-2.5 py-1 rounded-xl border border-rose-200 text-rose-600 text-[11px] font-semibold hover:bg-rose-50"
+                    >
+                      Cerrar
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!tieneAnterior}
+                    onClick={irAnterior}
+                    className="px-2.5 py-1 rounded-xl border border-slate-300 bg-white text-[11px] font-bold text-[#14284b] hover:bg-slate-100 disabled:opacity-40 transition"
+                  >
+                    ← Ant.
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!tieneSiguiente}
+                    onClick={irSiguiente}
+                    className="px-3 py-1 rounded-xl bg-[#7a1c2e] text-white text-[11px] font-bold hover:bg-[#5e1322] disabled:opacity-40 transition"
+                  >
+                    {esDiapositivaQr ? "Iniciar →" : "Sig. →"}
+                  </button>
+
+                  {!modoPresentacion && puedeEditarActual && (
+                    <button
+                      type="button"
+                      onClick={() => iniciarEdicionSlide(sala.slideIndex)}
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition ${
+                        indiceEditando === sala.slideIndex
+                          ? "bg-amber-500 text-white border-amber-500"
+                          : "border-[#14284b]/30 bg-slate-50 text-[#14284b] hover:bg-[#14284b] hover:text-white"
+                      }`}
+                    >
+                      Editar pregunta
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {esDiapositivaQr ? (
+                <div className="py-6 flex-1 flex flex-col items-center justify-center text-center gap-5">
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold uppercase tracking-wider text-[#7a1c2e]">
+                      Escanea para unirte a la clase
+                    </p>
+                    <div className="text-5xl sm:text-6xl font-black tracking-widest text-[#14284b]">
+                      {sala.codigo}
+                    </div>
+                  </div>
+
+                  {qrUrl && (
+                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-slate-200 p-4 bg-white shadow-sm">
+                      <img
+                        src={qrUrl}
+                        alt={`QR de la sala ${sala.codigo}`}
+                        className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl block"
+                      />
+                      <div className="w-12 h-12 rounded-full bg-white border-2 border-[#14284b] shadow-sm flex items-center justify-center overflow-hidden absolute">
+                        <img
+                          src="/trixy-qr.jpg"
+                          alt="Símbolo TRIXY MENTOR"
+                          className="w-8 h-8 object-contain mix-blend-multiply"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#14284b]/10 text-[#14284b] text-xs sm:text-sm font-extrabold">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                    {sala.participantesConectados}{" "}
+                    {sala.participantesConectados === 1
+                      ? "estudiante conectado"
+                      : "estudiantes conectados"}
+                  </div>
+                </div>
+              ) : !sala.pregunta ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <p className="text-sm font-bold text-[#14284b]">
+                    Aún no hay una pregunta seleccionada
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Crea una pregunta en el panel derecho o elige una de la barra superior.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h2
+                      className={
+                        modoPresentacion
+                          ? "text-3xl sm:text-4xl font-extrabold text-[#14284b] leading-snug"
+                          : "text-lg sm:text-xl font-extrabold text-[#14284b] leading-snug"
+                      }
+                    >
+                      {enunciadoLimpio}
+                    </h2>
+
+                    {resumenTest && mostrarSolucionTest && (
+                      <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
+                        {resumenTest.pctAciertos}% aciertos ({resumenTest.aciertos}/
+                        {resumenTest.total})
+                      </span>
+                    )}
+                  </div>
+
+                  {visualizacionActiva === "nube" ? (
+                    sala.pregunta.tipo === "nube" ? (
+                      conteoPalabras.length === 0 ? (
+                        <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-7 text-center text-xs text-slate-400">
+                          Esperando palabras de los estudiantes...
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[180px]">
+                          {conteoPalabras.map(([palabra, cantidad]) => (
+                            <span
+                              key={palabra}
+                              style={{
+                                fontSize: `${Math.min(
+                                  modoPresentacion ? 52 : 38,
+                                  (modoPresentacion ? 22 : 17) + cantidad * 4
+                                )}px`,
+                              }}
+                              className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-2xs"
+                            >
+                              {palabra}{" "}
+                              <span className="text-xs font-black text-[#7a1c2e] align-middle ml-1">
+                                {cantidad}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )
+                    ) : totalVotosOpciones === 0 ? (
+                      <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-7 text-center text-xs text-slate-400">
+                        Esperando votos de los estudiantes...
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[180px]">
+                        {conteoOpciones
+                          .filter((item) => item.votos > 0)
+                          .map((item) => {
+                            const pct =
+                              totalVotosOpciones > 0
+                                ? Math.round((item.votos / totalVotosOpciones) * 100)
+                                : 0;
+                            return (
+                              <span
+                                key={item.opcion}
+                                style={{
+                                  fontSize: `${Math.min(
+                                    modoPresentacion ? 48 : 36,
+                                    (modoPresentacion ? 20 : 16) + item.votos * 4
+                                  )}px`,
+                                }}
+                                className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-2xs"
+                              >
+                                {item.opcion}{" "}
+                                <span className="text-xs font-black text-[#7a1c2e] align-middle ml-1">
+                                  {modoMetricasVista === "porcentaje"
+                                    ? `${pct}%`
+                                    : modoMetricasVista === "conteo"
+                                    ? item.votos
+                                    : `${pct}% (${item.votos})`}
+                                </span>
+                              </span>
+                            );
+                          })}
+                      </div>
+                    )
+                  ) : visualizacionActiva === "donut" ? (
+                    <div
+                      className={
+                        modoPresentacion
+                          ? "grid lg:grid-cols-12 gap-8 items-center py-2"
+                          : "grid sm:grid-cols-12 gap-5 items-center py-1"
+                      }
+                    >
+                      <div
+                        className={
+                          modoPresentacion
+                            ? "lg:col-span-5 flex flex-col items-center justify-center"
+                            : "sm:col-span-5 flex flex-col items-center justify-center"
+                        }
+                      >
+                        <div
+                          className={
+                            modoPresentacion
+                              ? "relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center"
+                              : "relative w-48 h-48 flex items-center justify-center"
+                          }
+                        >
+                          <svg
+                            viewBox={viewBoxDonut}
+                            className={
+                              modoPresentacion
+                                ? "w-64 h-64 sm:w-72 sm:h-72 -rotate-90"
+                                : "w-48 h-48 -rotate-90"
+                            }
+                          >
+                            <circle
+                              cx={centroDonut}
+                              cy={centroDonut}
+                              r={radioDonut}
+                              fill="none"
+                              stroke="#e2e8f0"
+                              strokeWidth={grosorDonut}
+                            />
+                            {totalVotosOpciones > 0 &&
+                              conteoOpciones.map((item) => {
+                                if (item.votos === 0) return null;
+                                const longitud =
+                                  (item.votos / totalVotosOpciones) *
+                                  circunferenciaDonut;
+                                const dashArray = `${longitud} ${circunferenciaDonut}`;
+                                const dashOffset = -acumuladoOffset;
+                                acumuladoOffset += longitud;
+                                return (
+                                  <circle
+                                    key={item.opcion}
+                                    cx={centroDonut}
+                                    cy={centroDonut}
+                                    r={radioDonut}
+                                    fill="none"
+                                    stroke={
+                                      mostrarSolucionTest && item.esCorrecta
+                                        ? "#059669"
+                                        : item.color
+                                    }
+                                    strokeWidth={grosorDonut}
+                                    strokeDasharray={dashArray}
+                                    strokeDashoffset={dashOffset}
+                                  />
+                                );
+                              })}
+                          </svg>
+                          <div className="absolute text-center">
+                            <span
+                              className={
+                                modoPresentacion
+                                  ? "text-5xl font-black text-[#14284b] block leading-none"
+                                  : "text-3xl font-black text-[#14284b] block leading-none"
+                              }
+                            >
+                              {totalVotosOpciones}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-500 mt-0.5 block">
+                              {totalVotosOpciones === 1 ? "voto" : "votos"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className={
+                          modoPresentacion
+                            ? "lg:col-span-7 space-y-2.5"
+                            : "sm:col-span-7 space-y-2"
+                        }
+                      >
+                        {conteoOpciones.map((item, idx) => {
+                          const pct =
+                            totalVotosOpciones > 0
+                              ? Math.round((item.votos / totalVotosOpciones) * 100)
+                              : 0;
+                          const destacarCorrecta =
+                            mostrarSolucionTest && item.esCorrecta;
+                          const colorBadge = destacarCorrecta ? "#059669" : item.color;
+
+                          return (
+                            <div
+                              key={item.opcion}
+                              className={`rounded-xl border flex items-center justify-between gap-3 ${
+                                destacarCorrecta
+                                  ? "border-emerald-500 bg-emerald-50/70"
+                                  : "border-slate-200 bg-slate-50/60"
+                              } ${modoPresentacion ? "px-5 py-3" : "px-3.5 py-2"}`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  style={{ backgroundColor: colorBadge }}
+                                  className="w-3 h-3 rounded-full shrink-0"
+                                />
+                                <span
+                                  className={
+                                    modoPresentacion
+                                      ? "font-bold text-lg text-[#14284b] truncate"
+                                      : "font-bold text-xs sm:text-sm text-[#14284b] truncate"
+                                  }
+                                >
+                                  {idx + 1}. {item.opcion}
+                                </span>
+                                {destacarCorrecta && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
+                                    Correcta
+                                  </span>
+                                )}
+                              </div>
+                              {renderMetrica(item.votos, pct)}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {conteoOpciones.map((item, idx) => {
+                        const pct =
+                          totalVotosOpciones > 0
+                            ? Math.round((item.votos / totalVotosOpciones) * 100)
+                            : 0;
+                        const destacarCorrecta =
+                          mostrarSolucionTest && item.esCorrecta;
+
+                        return (
+                          <div
+                            key={item.opcion}
+                            className={`rounded-xl border transition space-y-1.5 ${
+                              destacarCorrecta
+                                ? "border-emerald-500 bg-emerald-50/70"
+                                : "border-slate-200 bg-slate-50/60"
+                            } ${modoPresentacion ? "px-5 py-3.5" : "p-3"}`}
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-6 h-6 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
+                                    destacarCorrecta ? "bg-emerald-600" : "bg-[#14284b]"
+                                  }`}
+                                >
+                                  {destacarCorrecta ? "✓" : idx + 1}
+                                </span>
+                                <span
+                                  className={
+                                    modoPresentacion
+                                      ? "font-bold text-lg text-[#14284b]"
+                                      : "font-bold text-xs sm:text-sm text-[#14284b]"
+                                  }
+                                >
+                                  {item.opcion}
+                                </span>
+                              </div>
+                              {renderMetrica(item.votos, pct)}
+                            </div>
+                            <div className="w-full h-2.5 bg-white rounded-full overflow-hidden border border-slate-200/70">
+                              <div
+                                style={{ width: `${pct}%` }}
+                                className={`h-full transition-all duration-300 ${
+                                  destacarCorrecta ? "bg-emerald-600" : "bg-[#7a1c2e]"
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* COMENTARIOS DE ESTUDIANTES */}
+                  {comentariosRecibidos.length > 0 && (
+                    <div className="border-t border-slate-100 pt-3 space-y-2">
+                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Comentarios ({comentariosRecibidos.length})
+                      </h3>
+                      <div className="grid sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
+                        {comentariosRecibidos.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 space-y-0.5"
+                          >
+                            <p className="text-xs font-bold text-[#7a1c2e]">
+                              {limpiarTextoVisible(item.valor)}
+                            </p>
+                            <p className="text-xs text-slate-700 leading-relaxed">
+                              “{limpiarTextoVisible(item.comentario ?? "")}”
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* TARJETA COMPACTA DE INGRESO DE ESTUDIANTES */}
+            {!modoPresentacion && (
+              <section className="bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#7a1c2e]">
+                      Enlace para estudiantes
+                    </span>
+                    <span className="text-xs font-black tracking-widest px-2 py-0.5 rounded-md bg-slate-100 text-[#14284b]">
+                      {sala.codigo}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate">
+                    {enlaceEstudiante || `/estudiante?sala=${sala.codigo}`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={copiarEnlaceEstudiante}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#14284b] transition"
+                  >
+                    {copiadoEnlace ? "✓ Copiado" : "Copiar"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarQrModal(true)}
+                    className="px-3 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition"
+                  >
+                    QR grande
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* COLUMNA DERECHA: CREAR O EDITAR PREGUNTA */}
+          {!modoPresentacion && (
+            <form
+              onSubmit={handleGuardarPregunta}
+              className={`lg:col-span-5 bg-white p-5 rounded-2xl border shadow-2xs space-y-4 transition ${
+                estaEditando
+                  ? "border-amber-400 ring-2 ring-amber-200/60"
+                  : "border-slate-200"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-[#14284b]">
+                    {estaEditando
+                      ? `Editar pregunta #${indiceEditando + 1}`
+                      : "Nueva pregunta"}
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {estaEditando && (
+                    <button
+                      type="button"
+                      onClick={() => limpiarFormularioPregunta()}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={guardandoSlide}
+                    className={`py-1.5 px-3.5 rounded-xl text-white text-xs font-bold transition disabled:opacity-60 ${
+                      estaEditando
+                        ? "bg-[#14284b] hover:bg-[#0d1b33]"
+                        : "bg-[#7a1c2e] hover:bg-[#5e1322]"
+                    }`}
+                  >
+                    {guardandoSlide
+                      ? "Guardando..."
+                      : estaEditando
+                      ? "Guardar cambios"
+                      : "+ Agregar pregunta"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => cambiarTipoPregunta("test")}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                    tipo === "test"
+                      ? "bg-[#14284b] text-white border-[#14284b]"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold leading-none">
+                    <span
+                      className={`w-4 h-4 rounded-xs inline-flex items-center justify-center ${
+                        tipo === "test"
+                          ? "bg-emerald-500 text-white"
+                          : "bg-emerald-100 text-emerald-700"
+                      }`}
+                    >
+                      ✓
+                    </span>
+                    <span
+                      className={`w-4 h-4 rounded-xs inline-flex items-center justify-center ${
+                        tipo === "test"
+                          ? "bg-rose-500 text-white"
+                          : "bg-rose-100 text-rose-700"
+                      }`}
+                    >
+                      ×
+                    </span>
+                  </span>
+                  <span>Tipo test</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => cambiarTipoPregunta("opcion")}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                    tipo === "opcion"
+                      ? "bg-[#14284b] text-white border-[#14284b]"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="5" cy="7" r="1.5" fill="currentColor" stroke="none" />
+                    <line x1="10" y1="7" x2="19" y2="7" />
+                    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                    <line x1="10" y1="12" x2="19" y2="12" />
+                    <circle cx="5" cy="17" r="1.5" fill="currentColor" stroke="none" />
+                    <line x1="10" y1="17" x2="19" y2="17" />
+                  </svg>
+                  <span>Encuesta</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => cambiarTipoPregunta("nube")}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                    tipo === "nube"
+                      ? "bg-[#14284b] text-white border-[#14284b]"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
+                    <path d="M9.5 14h5" />
+                  </svg>
+                  <span>Nube</span>
+                </button>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Título de la pregunta
+                  </label>
+                  {objetivoVoz && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#7a1c2e]">
+                      <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                      Escuchando...
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className={`flex items-center rounded-xl border bg-white pr-1.5 transition ${
+                    objetivoVoz === "enunciado"
+                      ? "border-[#7a1c2e] ring-2 ring-[#7a1c2e]/20"
+                      : "border-slate-300 focus-within:border-[#7a1c2e]"
+                  }`}
+                >
+                  <input
+                    type="text"
+                    value={enunciado}
+                    onChange={(e) => setEnunciado(e.target.value)}
+                    placeholder="Escribe aquí tu pregunta"
+                    className="flex-1 bg-transparent pl-3 pr-2 py-2 text-sm text-[#14284b] focus:outline-none min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={alternarDictadoPregunta}
+                    title={
+                      objetivoVoz === "enunciado"
+                        ? "Detener dictado por voz"
+                        : "Dictar pregunta con el micrófono"
+                    }
+                    aria-label={
+                      objetivoVoz === "enunciado"
+                        ? "Detener dictado por voz"
+                        : "Dictar pregunta con el micrófono"
+                    }
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition shrink-0 ${
+                      objetivoVoz === "enunciado"
+                        ? "bg-[#7a1c2e] text-white animate-pulse"
+                        : "text-slate-500 hover:text-[#14284b] hover:bg-slate-100"
+                    }`}
+                  >
+                    <IconoMicrofono className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {avisoVoz && (
+                  <p className="text-[11px] font-medium text-amber-700 mt-1">
+                    {avisoVoz}
+                  </p>
+                )}
+              </div>
+
+              {(tipo === "opcion" || tipo === "test") && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Respuestas
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {tipo === "test"
+                        ? "Marca ✓ en la opción correcta"
+                        : "Opciones de votación libre"}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {elecciones.map((el, idx) => {
+                      const dictandoEsta = objetivoVoz === el.id;
+                      return (
+                        <div key={el.id} className="flex items-center gap-1.5">
+                          <div
+                            className={`flex-1 flex items-center rounded-xl border px-2.5 py-1 gap-1.5 min-w-0 transition ${
+                              dictandoEsta
+                                ? "border-[#7a1c2e] bg-white ring-2 ring-[#7a1c2e]/20"
+                                : "border-slate-300 bg-slate-50/60 focus-within:bg-white focus-within:border-[#7a1c2e]"
+                            }`}
+                          >
+                            <span className="text-[11px] font-extrabold text-slate-400 shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <input
+                              type="text"
+                              value={el.texto}
+                              onChange={(e) =>
+                                actualizarTextoEleccion(el.id, e.target.value)
+                              }
+                              placeholder={`Elección ${idx + 1}...`}
+                              className="flex-1 bg-transparent py-0.5 text-sm text-[#14284b] focus:outline-none min-w-0"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => alternarDictadoEleccion(el.id, el.texto)}
+                              title={
+                                dictandoEsta
+                                  ? "Detener dictado en esta elección"
+                                  : `Dictar elección ${idx + 1}`
+                              }
+                              aria-label={
+                                dictandoEsta
+                                  ? "Detener dictado en esta elección"
+                                  : `Dictar elección ${idx + 1}`
+                              }
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center transition shrink-0 ${
+                                dictandoEsta
+                                  ? "bg-[#7a1c2e] text-white animate-pulse"
+                                  : "text-slate-400 hover:text-[#14284b] hover:bg-slate-100"
+                              }`}
+                            >
+                              <IconoMicrofono className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {tipo === "test" && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setElecciones((prev) =>
+                                    prev.map((item) =>
+                                      item.id === el.id
+                                        ? { ...item, correcta: true }
+                                        : item
+                                    )
+                                  )
+                                }
+                                title="Marcar como respuesta correcta"
+                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                  el.correcta
+                                    ? "bg-emerald-600 text-white border-emerald-600"
+                                    : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                                }`}
+                              >
+                                ✓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setElecciones((prev) =>
+                                    prev.map((item) =>
+                                      item.id === el.id
+                                        ? { ...item, correcta: false }
+                                        : item
+                                    )
+                                  )
+                                }
+                                title="Marcar como respuesta incorrecta"
+                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                  !el.correcta
+                                    ? "bg-rose-600 text-white border-rose-600"
+                                    : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
+                                }`}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+
+                          {elecciones.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => quitarFilaEleccion(el.id)}
+                              title="Quitar elección"
+                              className="px-2 py-1.5 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={agregarFilaEleccion}
+                    className="w-full py-1.5 px-3 rounded-xl border border-dashed border-slate-300 hover:border-[#14284b] text-xs font-bold text-[#14284b] bg-slate-50/50 hover:bg-slate-100/70 transition"
+                  >
+                    + Nueva elección
+                  </button>
+                </div>
+              )}
+
+              {/* AJUSTES COMPACTOS */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                {(tipo === "opcion" || tipo === "test") && (
+                  <>
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                        Visualización
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "barras",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "barras"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <rect x="4" y="10" width="3.5" height="9" rx="1" />
+                            <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
+                            <rect x="16.5" y="13" width="3.5" height="6" rx="1" />
+                          </svg>
+                          <span>Barras</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "donut",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "donut"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <circle cx="12" cy="12" r="7.5" />
+                            <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
+                          </svg>
+                          <span>Donut</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigNueva((prev) => ({
+                              ...prev,
+                              visualizacion: "nube",
+                            }))
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
+                            configNueva.visualizacion === "nube"
+                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                          }`}
+                        >
+                          <svg
+                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
+                            <path d="M9.5 14h5" />
+                          </svg>
+                          <span>Nube</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                        Cifras
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: "porcentaje", label: "%" },
+                            { id: "conteo", label: "Conteo" },
+                            { id: "ambos", label: "Ambos" },
+                          ] as const
+                        ).map((m) => {
+                          const activo = modoMetricasNueva === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setModoMetricasNueva(m.id)}
+                              className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
+                                activo
+                                  ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                                  : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="divide-y divide-slate-200/70">
+                  {(tipo === "opcion" || tipo === "test") && (
+                    <div className="py-1.5 flex items-center justify-between gap-3">
+                      <span className="text-xs font-bold text-[#14284b]">
+                        Respuestas múltiples
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={configNueva.respuestasMultiples}
+                        onClick={() =>
+                          setConfigNueva((prev) => ({
+                            ...prev,
+                            respuestasMultiples: !prev.respuestasMultiples,
+                          }))
+                        }
+                        className={`w-10 h-5 rounded-full transition p-0.5 shrink-0 ${
+                          configNueva.respuestasMultiples
+                            ? "bg-[#14284b]"
+                            : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                            configNueva.respuestasMultiples
+                              ? "translate-x-5"
+                              : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="py-1.5 flex items-center justify-between gap-3">
+                    <span className="text-xs font-bold text-[#14284b]">
+                      Permitir comentarios
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={configNueva.permitirComentarios}
+                      onClick={() =>
+                        setConfigNueva((prev) => ({
+                          ...prev,
+                          permitirComentarios: !prev.permitirComentarios,
+                        }))
+                      }
+                      className={`w-10 h-5 rounded-full transition p-0.5 shrink-0 ${
+                        configNueva.permitirComentarios
+                          ? "bg-[#14284b]"
+                          : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                          configNueva.permitirComentarios
+                            ? "translate-x-5"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {/* MODAL PARA MOSTRAR QR */}
+      {mostrarQrModal && (
+        <div
+          onClick={() => setMostrarQrModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl border border-slate-200 shadow-xl max-w-sm w-full p-6 text-center space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#7a1c2e]">
+                Unirse a la clase
+              </span>
+              <button
+                type="button"
+                onClick={() => setMostrarQrModal(false)}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div className="text-4xl font-black tracking-widest text-[#14284b]">
+              {sala.codigo}
+            </div>
+
+            {qrUrl && (
+              <div className="relative inline-flex items-center justify-center rounded-2xl border border-slate-200 p-3 bg-white mx-auto">
+                <img
+                  src={qrUrl}
+                  alt={`QR de la sala ${sala.codigo}`}
+                  className="w-48 h-48 rounded-xl block"
+                />
+                <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-sm flex items-center justify-center overflow-hidden absolute">
+                  <img
+                    src="/trixy-qr.jpg"
+                    alt="Símbolo TRIXY MENTOR"
+                    className="w-7 h-7 object-contain mix-blend-multiply"
+                  />
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500 break-all">
+              Enlace directo:{" "}
+              <Link
+                href={`/estudiante?sala=${sala.codigo}`}
+                target="_blank"
+                className="text-[#7a1c2e] font-semibold underline"
+              >
+                {enlaceEstudiante}
+              </Link>
+            </p>
+          </div>
+        </div>
+      )}
+    </main>
+  );
 }
