@@ -207,7 +207,10 @@ export default function DocentePage() {
           target.opciones.map((op, i) => ({
             id: `el-edit-${i}-${Date.now()}`,
             texto: op,
-            correcta: correctasSet.has(op.trim().toLowerCase()),
+            correcta:
+              target.tipo === "test"
+                ? correctasSet.has(op.trim().toLowerCase())
+                : false,
           }))
         );
       } else {
@@ -431,7 +434,7 @@ export default function DocentePage() {
     setElecciones((prev) =>
       prev.map((el, idx) => ({
         ...el,
-        correcta: nuevoTipo === "test" ? idx === 0 : el.correcta,
+        correcta: nuevoTipo === "test" ? idx === 0 : false,
       }))
     );
     setConfigNueva((prev) => ({
@@ -680,11 +683,12 @@ export default function DocentePage() {
     }
 
     const opcionesLimpias = eleccionesValidas.map((el) => el.texto.trim());
-    const correctasLimpias = esCerrada
-      ? eleccionesValidas
-          .filter((el) => el.correcta)
-          .map((el) => el.texto.trim())
-      : [];
+    const correctasLimpias =
+      tipo === "test"
+        ? eleccionesValidas
+            .filter((el) => el.correcta)
+            .map((el) => el.texto.trim())
+        : [];
 
     if (tipo === "test" && correctasLimpias.length === 0) {
       setAvisoSala("Marca al menos una opción correcta para la pregunta Tipo test.");
@@ -752,7 +756,6 @@ export default function DocentePage() {
           prev.map((h) => (h.codigo === sala.codigo ? salaOptimista : h))
         );
 
-        // Salir del modo edición inmediatamente al guardar
         limpiarFormularioPregunta(tipo);
 
         const { error } = await supabase
@@ -1533,7 +1536,7 @@ export default function DocentePage() {
                       ? "Nube"
                       : item.tipo === "test"
                       ? "Test"
-                      : "Opción";
+                      : "Encuesta";
                   return (
                     <div
                       key={item.id}
@@ -2312,7 +2315,7 @@ export default function DocentePage() {
                     <circle cx="5" cy="17" r="1.5" fill="currentColor" stroke="none" />
                     <line x1="10" y1="17" x2="19" y2="17" />
                   </svg>
-                  <span>Opción múltiple</span>
+                  <span>Encuesta</span>
                 </button>
 
                 <button
@@ -2404,10 +2407,10 @@ export default function DocentePage() {
                     <label className="block text-xs font-bold text-slate-700">
                       Respuestas
                     </label>
-                    <span className="text-[11px] font-semibold text-emerald-700">
+                    <span className="text-[11px] font-semibold text-slate-500">
                       {tipo === "test"
-                        ? "Marca ✓ en correcta"
-                        : "Opcional: marca ✓ para calificar"}
+                        ? "Marca ✓ en la opción correcta"
+                        : "Opciones de votación libre"}
                     </span>
                   </div>
 
@@ -2458,48 +2461,50 @@ export default function DocentePage() {
                             </button>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setElecciones((prev) =>
-                                  prev.map((item) =>
-                                    item.id === el.id
-                                      ? { ...item, correcta: true }
-                                      : item
+                          {tipo === "test" && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setElecciones((prev) =>
+                                    prev.map((item) =>
+                                      item.id === el.id
+                                        ? { ...item, correcta: true }
+                                        : item
+                                    )
                                   )
-                                )
-                              }
-                              title="Marcar como respuesta correcta"
-                              className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                                el.correcta
-                                  ? "bg-emerald-600 text-white border-emerald-600"
-                                  : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
-                              }`}
-                            >
-                              ✓
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setElecciones((prev) =>
-                                  prev.map((item) =>
-                                    item.id === el.id
-                                      ? { ...item, correcta: false }
-                                      : item
+                                }
+                                title="Marcar como respuesta correcta"
+                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                  el.correcta
+                                    ? "bg-emerald-600 text-white border-emerald-600"
+                                    : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                                }`}
+                              >
+                                ✓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setElecciones((prev) =>
+                                    prev.map((item) =>
+                                      item.id === el.id
+                                        ? { ...item, correcta: false }
+                                        : item
+                                    )
                                   )
-                                )
-                              }
-                              title="Marcar como respuesta incorrecta"
-                              className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                                !el.correcta
-                                  ? "bg-rose-600 text-white border-rose-600"
-                                  : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
-                              }`}
-                            >
-                              ×
-                            </button>
-                          </div>
+                                }
+                                title="Marcar como respuesta incorrecta"
+                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                  !el.correcta
+                                    ? "bg-rose-600 text-white border-rose-600"
+                                    : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
+                                }`}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
 
                           {elecciones.length > 2 && (
                             <button
