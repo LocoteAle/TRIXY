@@ -29,6 +29,8 @@ type BorradorEleccion = {
   correcta: boolean;
 };
 
+type ModoMetricas = "ambos" | "conteo" | "porcentaje";
+
 const PALETA_DONUT = [
   "#7a1c2e",
   "#14284b",
@@ -74,6 +76,8 @@ export default function DocentePage() {
     crearEleccionesIniciales(false)
   );
   const [configNueva, setConfigNueva] = useState<ConfigPregunta>(CONFIG_DEFECTO);
+  const [modoMetricasNueva, setModoMetricasNueva] = useState<ModoMetricas>("ambos");
+  const [modoMetricasVista, setModoMetricasVista] = useState<ModoMetricas>("ambos");
   const [revelarTest, setRevelarTest] = useState(false);
   const [guardandoSlide, setGuardandoSlide] = useState(false);
   const [reseteando, setReseteando] = useState(false);
@@ -154,6 +158,14 @@ export default function DocentePage() {
 
   useEffect(() => {
     setRevelarTest(false);
+    const guardada = (
+      sala?.pregunta?.config as (ConfigPregunta & { modoMetricas?: ModoMetricas }) | undefined
+    )?.modoMetricas;
+    if (guardada === "ambos" || guardada === "conteo" || guardada === "porcentaje") {
+      setModoMetricasVista(guardada);
+    } else {
+      setModoMetricasVista("ambos");
+    }
   }, [sala?.pregunta?.id, sala?.slideIndex]);
 
   const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
@@ -413,18 +425,21 @@ export default function DocentePage() {
     setAvisoSala("");
     setGuardandoSlide(true);
     try {
+      const configConMetricas = {
+        ...configNueva,
+        visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
+        respuestasMultiples:
+          tipo === "nube" ? false : configNueva.respuestasMultiples,
+        modoMetricas: modoMetricasNueva,
+      } as ConfigPregunta;
+
       const actualizada = await agregarSlide(
         sala.codigo,
         tipo,
         enunciado,
         opcionesLimpias,
         correctasLimpias,
-        {
-          ...configNueva,
-          visualizacion: tipo === "nube" ? "nube" : configNueva.visualizacion,
-          respuestasMultiples:
-            tipo === "nube" ? false : configNueva.respuestasMultiples,
-        }
+        configConMetricas
       );
       if (actualizada) {
         setSala(actualizada);
@@ -999,24 +1014,79 @@ export default function DocentePage() {
       ? "nube"
       : sala.pregunta?.config?.visualizacion ?? "barras";
 
-  // Cálculo de segmentos SVG para gráfico de donut
-  const radioDonut = 68;
+  // Cálculo de segmentos SVG para gráfico de donut (más grande y grueso en pantalla completa)
+  const radioDonut = modoPresentacion ? 105 : 68;
+  const grosorDonut = modoPresentacion ? 32 : 22;
+  const viewBoxDonut = modoPresentacion ? "0 0 260 260" : "0 0 180 180";
+  const centroDonut = modoPresentacion ? 130 : 90;
   const circunferenciaDonut = 2 * Math.PI * radioDonut;
   let acumuladoOffset = 0;
+
+  const renderMetrica = (votos: number, pct: number) => {
+    const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
+    if (modoMetricasVista === "conteo") {
+      return (
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg sm:text-xl font-black text-[#14284b] shrink-0"
+              : "text-sm font-black text-[#14284b] shrink-0"
+          }
+        >
+          {etiquetaVotos}
+        </span>
+      );
+    }
+    if (modoMetricasVista === "porcentaje") {
+      return (
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg sm:text-xl font-black text-[#14284b] shrink-0"
+              : "text-sm font-black text-[#14284b] shrink-0"
+          }
+        >
+          {pct}%
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-baseline gap-1.5 shrink-0">
+        <span
+          className={
+            modoPresentacion
+              ? "text-lg sm:text-xl font-black text-[#14284b]"
+              : "text-sm font-black text-[#14284b]"
+          }
+        >
+          {etiquetaVotos}
+        </span>
+        <span
+          className={
+            modoPresentacion
+              ? "text-sm sm:text-base font-bold text-slate-500"
+              : "text-xs font-bold text-slate-500"
+          }
+        >
+          · {pct}%
+        </span>
+      </span>
+    );
+  };
 
   return (
     <main
       ref={presentacionRef}
       className={
         modoPresentacion
-          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-slate-50 text-[#14284b] px-5 py-4 sm:px-8 sm:py-5"
+          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-slate-50 text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col"
           : "min-h-screen bg-slate-50/70 text-[#14284b] p-4 sm:p-6"
       }
     >
       <div
         className={
           modoPresentacion
-            ? "w-full space-y-4"
+            ? "w-full flex-1 flex flex-col space-y-4"
             : "max-w-6xl mx-auto space-y-5"
         }
       >
@@ -1092,7 +1162,7 @@ export default function DocentePage() {
         <div
           className={
             modoPresentacion
-              ? "w-full"
+              ? "w-full flex-1 flex flex-col"
               : "grid lg:grid-cols-12 gap-5 items-stretch"
           }
         >
@@ -1100,7 +1170,7 @@ export default function DocentePage() {
           <div
             className={
               modoPresentacion
-                ? "w-full"
+                ? "w-full flex-1 flex flex-col"
                 : "lg:col-span-7 flex flex-col justify-between gap-4"
             }
           >
@@ -1108,7 +1178,7 @@ export default function DocentePage() {
             <section
               className={
                 modoPresentacion
-                  ? "bg-white px-6 py-6 sm:px-9 sm:py-8 rounded-2xl border border-slate-200 shadow-xs space-y-6 min-h-[78vh] flex flex-col justify-between"
+                  ? "bg-white px-6 py-6 sm:px-10 sm:py-7 rounded-2xl border border-slate-200 shadow-xs space-y-6 flex-1 flex flex-col justify-between"
                   : "bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5 flex-1 flex flex-col justify-between"
               }
             >
@@ -1140,11 +1210,47 @@ export default function DocentePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 mr-1">
+                      {(
+                        [
+                          { id: "ambos", label: "Conteo y %" },
+                          { id: "conteo", label: "Conteo" },
+                          { id: "porcentaje", label: "%" },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setModoMetricasVista(m.id)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                            modoMetricasVista === m.id
+                              ? "bg-white text-[#14284b] shadow-2xs"
+                              : "text-slate-500 hover:text-[#14284b]"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {!esDiapositivaQr && (
                     <span className="text-xs font-bold text-slate-500 mr-1">
                       {sala.respuestas.length}{" "}
                       {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                     </span>
+                  )}
+                  {!esDiapositivaQr && !modoPresentacion && sala.pregunta && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        proyectarSlideEnPantallaCompleta(Math.max(0, indiceActual))
+                      }
+                      className="px-2.5 py-1.5 rounded-xl border border-[#14284b] bg-[#14284b] text-white text-xs font-bold hover:bg-[#0d1b33] transition"
+                    >
+                      Proyectar
+                    </button>
                   )}
                   {!esDiapositivaQr && tieneClaveCorrecta && (
                     <button
@@ -1247,12 +1353,12 @@ export default function DocentePage() {
                   </p>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col justify-between gap-5">
+                <div className="flex-1 flex flex-col justify-between gap-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <h2
                       className={
                         modoPresentacion
-                          ? "text-2xl sm:text-3xl font-extrabold text-[#14284b] leading-snug"
+                          ? "text-3xl sm:text-4xl font-extrabold text-[#14284b] leading-snug"
                           : "text-xl font-extrabold text-[#14284b] leading-snug"
                       }
                     >
@@ -1273,7 +1379,7 @@ export default function DocentePage() {
                         <div
                           className={
                             modoPresentacion
-                              ? "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-base text-slate-400 flex-1 flex items-center justify-center min-h-[260px]"
+                              ? "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-base text-slate-400 flex-1 flex items-center justify-center min-h-[280px]"
                               : "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400"
                           }
                         >
@@ -1283,7 +1389,7 @@ export default function DocentePage() {
                         <div
                           className={
                             modoPresentacion
-                              ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 sm:p-8 flex flex-wrap items-center justify-center gap-4 flex-1 content-center min-h-[260px]"
+                              ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 sm:p-8 flex flex-wrap items-center justify-center gap-4 flex-1 content-center min-h-[280px]"
                               : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[190px]"
                           }
                         >
@@ -1291,12 +1397,15 @@ export default function DocentePage() {
                             <span
                               key={palabra}
                               style={{
-                                fontSize: `${Math.min(46, 19 + cantidad * 4)}px`,
+                                fontSize: `${Math.min(
+                                  modoPresentacion ? 54 : 44,
+                                  (modoPresentacion ? 22 : 19) + cantidad * 4
+                                )}px`,
                               }}
                               className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
                             >
                               {palabra}{" "}
-                              <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
+                              <span className="text-sm font-black text-[#7a1c2e] align-middle ml-1">
                                 {cantidad}
                               </span>
                             </span>
@@ -1304,41 +1413,79 @@ export default function DocentePage() {
                         </div>
                       )
                     ) : totalVotosOpciones === 0 ? (
-                      <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">
+                      <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400 flex-1 flex items-center justify-center">
                         Esperando votos de los estudiantes...
                       </div>
                     ) : (
-                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3.5 min-h-[190px]">
+                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3.5 flex-1 content-center min-h-[190px]">
                         {conteoOpciones
                           .filter((item) => item.votos > 0)
-                          .map((item) => (
-                            <span
-                              key={item.opcion}
-                              style={{
-                                fontSize: `${Math.min(42, 18 + item.votos * 4)}px`,
-                              }}
-                              className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
-                            >
-                              {item.opcion}{" "}
-                              <span className="text-xs font-bold text-[#7a1c2e] align-middle ml-1">
-                                {item.votos}
+                          .map((item) => {
+                            const pct =
+                              totalVotosOpciones > 0
+                                ? Math.round((item.votos / totalVotosOpciones) * 100)
+                                : 0;
+                            return (
+                              <span
+                                key={item.opcion}
+                                style={{
+                                  fontSize: `${Math.min(
+                                    modoPresentacion ? 50 : 42,
+                                    (modoPresentacion ? 22 : 18) + item.votos * 4
+                                  )}px`,
+                                }}
+                                className="px-5 py-2.5 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-xs"
+                              >
+                                {item.opcion}{" "}
+                                <span className="text-sm font-black text-[#7a1c2e] align-middle ml-1.5">
+                                  {modoMetricasVista === "porcentaje"
+                                    ? `${pct}%`
+                                    : modoMetricasVista === "conteo"
+                                    ? item.votos
+                                    : `${item.votos} (${pct}%)`}
+                                </span>
                               </span>
-                            </span>
-                          ))}
+                            );
+                          })}
                       </div>
                     )
                   ) : visualizacionActiva === "donut" ? (
-                    <div className="grid sm:grid-cols-12 gap-5 items-center py-1">
-                      <div className="sm:col-span-5 flex flex-col items-center justify-center">
-                        <div className="relative w-44 h-44 flex items-center justify-center">
-                          <svg viewBox="0 0 180 180" className="w-44 h-44 -rotate-90">
+                    <div
+                      className={
+                        modoPresentacion
+                          ? "grid lg:grid-cols-12 gap-8 items-center flex-1 my-auto py-4"
+                          : "grid sm:grid-cols-12 gap-5 items-center py-1"
+                      }
+                    >
+                      <div
+                        className={
+                          modoPresentacion
+                            ? "lg:col-span-5 flex flex-col items-center justify-center"
+                            : "sm:col-span-5 flex flex-col items-center justify-center"
+                        }
+                      >
+                        <div
+                          className={
+                            modoPresentacion
+                              ? "relative w-72 h-72 sm:w-80 sm:h-80 flex items-center justify-center"
+                              : "relative w-44 h-44 flex items-center justify-center"
+                          }
+                        >
+                          <svg
+                            viewBox={viewBoxDonut}
+                            className={
+                              modoPresentacion
+                                ? "w-72 h-72 sm:w-80 sm:h-80 -rotate-90"
+                                : "w-44 h-44 -rotate-90"
+                            }
+                          >
                             <circle
-                              cx="90"
-                              cy="90"
+                              cx={centroDonut}
+                              cy={centroDonut}
                               r={radioDonut}
                               fill="none"
                               stroke="#e2e8f0"
-                              strokeWidth="22"
+                              strokeWidth={grosorDonut}
                             />
                             {totalVotosOpciones > 0 &&
                               conteoOpciones.map((item) => {
@@ -1352,8 +1499,8 @@ export default function DocentePage() {
                                 return (
                                   <circle
                                     key={item.opcion}
-                                    cx="90"
-                                    cy="90"
+                                    cx={centroDonut}
+                                    cy={centroDonut}
                                     r={radioDonut}
                                     fill="none"
                                     stroke={
@@ -1361,7 +1508,7 @@ export default function DocentePage() {
                                         ? "#059669"
                                         : item.color
                                     }
-                                    strokeWidth="22"
+                                    strokeWidth={grosorDonut}
                                     strokeDasharray={dashArray}
                                     strokeDashoffset={dashOffset}
                                   />
@@ -1369,17 +1516,35 @@ export default function DocentePage() {
                               })}
                           </svg>
                           <div className="absolute text-center">
-                            <span className="text-2xl font-black text-[#14284b] block leading-none">
+                            <span
+                              className={
+                                modoPresentacion
+                                  ? "text-5xl font-black text-[#14284b] block leading-none"
+                                  : "text-2xl font-black text-[#14284b] block leading-none"
+                              }
+                            >
                               {totalVotosOpciones}
                             </span>
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              votos
+                            <span
+                              className={
+                                modoPresentacion
+                                  ? "text-sm font-bold text-slate-500 mt-1 block"
+                                  : "text-[11px] font-semibold text-slate-500"
+                              }
+                            >
+                              {totalVotosOpciones === 1 ? "voto" : "votos"}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      <div className="sm:col-span-7 space-y-2">
+                      <div
+                        className={
+                          modoPresentacion
+                            ? "lg:col-span-7 space-y-3"
+                            : "sm:col-span-7 space-y-2"
+                        }
+                      >
                         {conteoOpciones.map((item, idx) => {
                           const pct =
                             totalVotosOpciones > 0
@@ -1392,18 +1557,28 @@ export default function DocentePage() {
                           return (
                             <div
                               key={item.opcion}
-                              className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                              className={`rounded-2xl border flex items-center justify-between gap-3 ${
                                 destacarCorrecta
                                   ? "border-emerald-500 bg-emerald-50/70"
                                   : "border-slate-200 bg-slate-50/60"
-                              }`}
+                              } ${modoPresentacion ? "px-5 py-3.5" : "px-3.5 py-2.5"}`}
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex items-center gap-3 min-w-0">
                                 <span
                                   style={{ backgroundColor: colorBadge }}
-                                  className="w-3 h-3 rounded-full shrink-0"
+                                  className={
+                                    modoPresentacion
+                                      ? "w-4 h-4 rounded-full shrink-0"
+                                      : "w-3 h-3 rounded-full shrink-0"
+                                  }
                                 />
-                                <span className="font-bold text-sm text-[#14284b] truncate">
+                                <span
+                                  className={
+                                    modoPresentacion
+                                      ? "font-bold text-lg sm:text-xl text-[#14284b] truncate"
+                                      : "font-bold text-sm text-[#14284b] truncate"
+                                  }
+                                >
                                   {idx + 1}. {item.opcion}
                                 </span>
                                 {destacarCorrecta && (
@@ -1412,19 +1587,14 @@ export default function DocentePage() {
                                   </span>
                                 )}
                               </div>
-                              <span className="text-xs font-extrabold text-[#14284b] shrink-0">
-                                {pct}%{" "}
-                                <span className="text-[11px] font-semibold text-slate-500">
-                                  ({item.votos})
-                                </span>
-                              </span>
+                              {renderMetrica(item.votos, pct)}
                             </div>
                           );
                         })}
                       </div>
                     </div>
                   ) : (
-                    <div className="flex-1 flex flex-col justify-center gap-3">
+                    <div className="flex-1 flex flex-col justify-center gap-3.5">
                       {conteoOpciones.map((item, idx) => {
                         const pct =
                           totalVotosOpciones > 0
@@ -1440,7 +1610,7 @@ export default function DocentePage() {
                               destacarCorrecta
                                 ? "border-emerald-500 bg-emerald-50/70"
                                 : "border-slate-200 bg-slate-50/60"
-                            } ${modoPresentacion ? "px-5 py-4" : "p-3.5"}`}
+                            } ${modoPresentacion ? "px-6 py-4" : "p-3.5"}`}
                           >
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex items-center gap-2.5 min-w-0">
@@ -1454,7 +1624,7 @@ export default function DocentePage() {
                                 <span
                                   className={
                                     modoPresentacion
-                                      ? "font-bold text-base sm:text-lg text-[#14284b]"
+                                      ? "font-bold text-lg sm:text-xl text-[#14284b]"
                                       : "font-bold text-sm text-[#14284b]"
                                   }
                                 >
@@ -1466,14 +1636,15 @@ export default function DocentePage() {
                                   </span>
                                 )}
                               </div>
-                              <span className="text-xs sm:text-sm font-extrabold text-[#14284b] shrink-0">
-                                {pct}%{" "}
-                                <span className="text-xs font-semibold text-slate-500 ml-0.5">
-                                  ({item.votos})
-                                </span>
-                              </span>
+                              {renderMetrica(item.votos, pct)}
                             </div>
-                            <div className="w-full h-3 bg-white rounded-full overflow-hidden border border-slate-200/70">
+                            <div
+                              className={
+                                modoPresentacion
+                                  ? "w-full h-4 bg-white rounded-full overflow-hidden border border-slate-200/70"
+                                  : "w-full h-3 bg-white rounded-full overflow-hidden border border-slate-200/70"
+                              }
+                            >
                               <div
                                 style={{ width: `${pct}%` }}
                                 className={`h-full transition-all duration-300 ${
@@ -1769,41 +1940,74 @@ export default function DocentePage() {
                 {/* PANEL DE AJUSTES DE VISUALIZACIÓN Y PARTICIPACIÓN */}
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
                   {(tipo === "opcion" || tipo === "test") && (
-                    <div className="space-y-1.5">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                        Visualización de resultados
-                      </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: "barras", label: "Barras" },
-                            { id: "donut", label: "Donut" },
-                            { id: "nube", label: "Nube" },
-                          ] as const
-                        ).map((vis) => {
-                          const activa = configNueva.visualizacion === vis.id;
-                          return (
-                            <button
-                              key={vis.id}
-                              type="button"
-                              onClick={() =>
-                                setConfigNueva((prev) => ({
-                                  ...prev,
-                                  visualizacion: vis.id,
-                                }))
-                              }
-                              className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
-                                activa
-                                  ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                                  : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                              }`}
-                            >
-                              {vis.label}
-                            </button>
-                          );
-                        })}
+                    <>
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                          Visualización de resultados
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: "barras", label: "Barras" },
+                              { id: "donut", label: "Donut" },
+                              { id: "nube", label: "Nube" },
+                            ] as const
+                          ).map((vis) => {
+                            const activa = configNueva.visualizacion === vis.id;
+                            return (
+                              <button
+                                key={vis.id}
+                                type="button"
+                                onClick={() =>
+                                  setConfigNueva((prev) => ({
+                                    ...prev,
+                                    visualizacion: vis.id,
+                                  }))
+                                }
+                                className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
+                                  activa
+                                    ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                                    : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                                }`}
+                              >
+                                {vis.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
+
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                          Mostrar cifras como
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: "ambos", label: "Conteo y %" },
+                              { id: "conteo", label: "Solo conteo" },
+                              { id: "porcentaje", label: "Solo %" },
+                            ] as const
+                          ).map((m) => {
+                            const activo = modoMetricasNueva === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setModoMetricasNueva(m.id)}
+                                className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
+                                  activo
+                                    ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
+                                    : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   <div className="divide-y divide-slate-200/70">
