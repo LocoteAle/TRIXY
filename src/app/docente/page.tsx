@@ -76,6 +76,26 @@ function crearEleccionesIniciales(conCorrectaPorDefecto = false): BorradorElecci
   ];
 }
 
+function IconoMicrofono({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+      <line x1="12" y1="18" x2="12" y2="22" />
+      <line x1="8" y1="22" x2="16" y2="22" />
+    </svg>
+  );
+}
+
 export default function DocentePage() {
   // Autenticación
   const [usuario, setUsuario] = useState<User | null>(null);
@@ -101,7 +121,7 @@ export default function DocentePage() {
   const [slideVista, setSlideVista] = useState<number>(-1);
   const [tipo, setTipo] = useState<TipoPregunta>("opcion");
   const [enunciado, setEnunciado] = useState("");
-  const [dictandoPregunta, setDictandoPregunta] = useState(false);
+  const [objetivoVoz, setObjetivoVoz] = useState<string | null>(null);
   const [avisoVoz, setAvisoVoz] = useState("");
   const [elecciones, setElecciones] = useState<BorradorEleccion[]>(() =>
     crearEleccionesIniciales(false)
@@ -122,12 +142,14 @@ export default function DocentePage() {
   const presentacionRef = useRef<HTMLDivElement | null>(null);
   const bloqueoRealtimeHastaRef = useRef<number>(0);
   const reconocimientoRef = useRef<ReconocimientoVozInstancia | null>(null);
-  const baseEnunciadoVozRef = useRef<string>("");
+  const objetivoVozRef = useRef<string | null>(null);
+  const baseTextoVozRef = useRef<string>("");
 
   const detenerDictado = useCallback(() => {
     const inst = reconocimientoRef.current;
     reconocimientoRef.current = null;
-    setDictandoPregunta(false);
+    objetivoVozRef.current = null;
+    setObjetivoVoz(null);
     if (inst) {
       try {
         inst.stop();
@@ -143,74 +165,100 @@ export default function DocentePage() {
     };
   }, [detenerDictado]);
 
+  const iniciarDictadoEnObjetivo = useCallback(
+    (objetivo: string, textoActual: string) => {
+      if (typeof window === "undefined") return;
+      const win = window as unknown as {
+        SpeechRecognition?: ConstructorReconocimientoVoz;
+        webkitSpeechRecognition?: ConstructorReconocimientoVoz;
+      };
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+      if (!SpeechRec) {
+        setAvisoVoz("Tu navegador no soporta dictado por voz. Puedes escribir aquí.");
+        return;
+      }
+
+      try {
+        const instancia = new SpeechRec();
+        instancia.lang = "es-BO";
+        instancia.continuous = false;
+        instancia.interimResults = true;
+
+        objetivoVozRef.current = objetivo;
+        baseTextoVozRef.current = textoActual.trim();
+
+        instancia.onresult = (evento) => {
+          let transcripcion = "";
+          for (let i = 0; i < evento.results.length; i++) {
+            transcripcion += evento.results[i][0]?.transcript ?? "";
+          }
+          const limpio = transcripcion.trim();
+          if (!limpio) return;
+          const capitalizado = limpio.charAt(0).toUpperCase() + limpio.slice(1);
+          const resultado = baseTextoVozRef.current
+            ? `${baseTextoVozRef.current} ${capitalizado}`
+            : capitalizado;
+
+          if (objetivo === "enunciado") {
+            setEnunciado(resultado);
+          } else {
+            setElecciones((prev) =>
+              prev.map((el) => (el.id === objetivo ? { ...el, texto: resultado } : el))
+            );
+          }
+        };
+
+        instancia.onerror = (evento) => {
+          reconocimientoRef.current = null;
+          objetivoVozRef.current = null;
+          setObjetivoVoz(null);
+          if (evento?.error === "not-allowed") {
+            setAvisoVoz("Permite el acceso al micrófono en tu navegador para dictar.");
+          } else if (evento?.error !== "no-speech" && evento?.error !== "aborted") {
+            setAvisoVoz("No se pudo capturar el audio. Intenta de nuevo.");
+          }
+        };
+
+        instancia.onend = () => {
+          reconocimientoRef.current = null;
+          objetivoVozRef.current = null;
+          setObjetivoVoz(null);
+        };
+
+        reconocimientoRef.current = instancia;
+        setObjetivoVoz(objetivo);
+        instancia.start();
+      } catch {
+        reconocimientoRef.current = null;
+        objetivoVozRef.current = null;
+        setObjetivoVoz(null);
+        setAvisoVoz("No se pudo iniciar el micrófono.");
+      }
+    },
+    []
+  );
+
   const alternarDictadoPregunta = useCallback(() => {
     setAvisoVoz("");
+    const estabaActivoAqui = objetivoVoz === "enunciado";
+    detenerDictado();
+    if (!estabaActivoAqui) {
+      iniciarDictadoEnObjetivo("enunciado", enunciado);
+    }
+  }, [objetivoVoz, detenerDictado, iniciarDictadoEnObjetivo, enunciado]);
 
-    if (dictandoPregunta) {
+  const alternarDictadoEleccion = useCallback(
+    (id: string, textoActual: string) => {
+      setAvisoVoz("");
+      const estabaActivoAqui = objetivoVoz === id;
       detenerDictado();
-      return;
-    }
-
-    if (typeof window === "undefined") return;
-    const win = window as unknown as {
-      SpeechRecognition?: ConstructorReconocimientoVoz;
-      webkitSpeechRecognition?: ConstructorReconocimientoVoz;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setAvisoVoz("Tu navegador no soporta dictado por voz. Puedes escribir aquí.");
-      return;
-    }
-
-    try {
-      const instancia = new SpeechRec();
-      instancia.lang = "es-BO";
-      instancia.continuous = false;
-      instancia.interimResults = true;
-
-      const textoPrevio = enunciado.trim();
-      baseEnunciadoVozRef.current = textoPrevio;
-
-      instancia.onresult = (evento) => {
-        let transcripcion = "";
-        for (let i = 0; i < evento.results.length; i++) {
-          transcripcion += evento.results[i][0]?.transcript ?? "";
-        }
-        const limpio = transcripcion.trim();
-        if (!limpio) return;
-        const capitalizado = limpio.charAt(0).toUpperCase() + limpio.slice(1);
-        setEnunciado(
-          baseEnunciadoVozRef.current
-            ? `${baseEnunciadoVozRef.current} ${capitalizado}`
-            : capitalizado
-        );
-      };
-
-      instancia.onerror = (evento) => {
-        reconocimientoRef.current = null;
-        setDictandoPregunta(false);
-        if (evento?.error === "not-allowed") {
-          setAvisoVoz("Permite el acceso al micrófono en tu navegador para dictar.");
-        } else if (evento?.error !== "no-speech" && evento?.error !== "aborted") {
-          setAvisoVoz("No se pudo capturar el audio. Intenta de nuevo.");
-        }
-      };
-
-      instancia.onend = () => {
-        reconocimientoRef.current = null;
-        setDictandoPregunta(false);
-      };
-
-      reconocimientoRef.current = instancia;
-      setDictandoPregunta(true);
-      instancia.start();
-    } catch {
-      reconocimientoRef.current = null;
-      setDictandoPregunta(false);
-      setAvisoVoz("No se pudo iniciar el micrófono.");
-    }
-  }, [dictandoPregunta, detenerDictado, enunciado]);
+      if (!estabaActivoAqui) {
+        iniciarDictadoEnObjetivo(id, textoActual);
+      }
+    },
+    [objetivoVoz, detenerDictado, iniciarDictadoEnObjetivo]
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -295,9 +343,17 @@ export default function DocentePage() {
     } else {
       setVisualizacionVista(sala?.pregunta?.config?.visualizacion ?? "barras");
     }
-  }, [sala?.pregunta?.id, sala?.pregunta?.tipo, sala?.pregunta?.config?.visualizacion, sala?.slideIndex]);
+  }, [
+    sala?.pregunta?.id,
+    sala?.pregunta?.tipo,
+    sala?.pregunta?.config?.visualizacion,
+    sala?.slideIndex,
+  ]);
 
   const cambiarTipoPregunta = (nuevoTipo: TipoPregunta) => {
+    if (objetivoVoz && objetivoVoz !== "enunciado") {
+      detenerDictado();
+    }
     setTipo(nuevoTipo);
     setElecciones((prev) =>
       prev.map((el, idx) => ({
@@ -521,6 +577,9 @@ export default function DocentePage() {
   };
 
   const quitarFilaEleccion = (id: string) => {
+    if (objetivoVoz === id) {
+      detenerDictado();
+    }
     setElecciones((prev) => {
       if (prev.length <= 2) return prev;
       return prev.filter((el) => el.id !== id);
@@ -1429,7 +1488,6 @@ export default function DocentePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {/* CAMBIAR ESTILO DE GRÁFICA EN VIVO SOBRE PREGUNTA YA CREADA */}
                   {!esDiapositivaQr && sala.pregunta && sala.pregunta.tipo !== "nube" && (
                     <div
                       role="group"
@@ -1986,7 +2044,7 @@ export default function DocentePage() {
                   Nueva pregunta
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Dicta o escribe tu enunciado y elige cómo ver los resultados.
+                  Dicta o escribe tu enunciado y respuestas, luego elige cómo verlas.
                 </p>
               </div>
 
@@ -2083,7 +2141,7 @@ export default function DocentePage() {
                   <label className="block text-xs font-bold text-slate-700">
                     Título de la pregunta
                   </label>
-                  {dictandoPregunta && (
+                  {objetivoVoz && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#7a1c2e]">
                       <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
                       Escuchando...
@@ -2093,7 +2151,7 @@ export default function DocentePage() {
 
                 <div
                   className={`flex items-center rounded-xl border bg-white pr-1.5 transition ${
-                    dictandoPregunta
+                    objetivoVoz === "enunciado"
                       ? "border-[#7a1c2e] ring-2 ring-[#7a1c2e]/20"
                       : "border-slate-300 focus-within:border-[#7a1c2e]"
                   }`}
@@ -2109,36 +2167,22 @@ export default function DocentePage() {
                     type="button"
                     onClick={alternarDictadoPregunta}
                     title={
-                      dictandoPregunta
+                      objetivoVoz === "enunciado"
                         ? "Detener dictado por voz"
                         : "Dictar pregunta con el micrófono"
                     }
                     aria-label={
-                      dictandoPregunta
+                      objetivoVoz === "enunciado"
                         ? "Detener dictado por voz"
                         : "Dictar pregunta con el micrófono"
                     }
                     className={`w-8 h-8 rounded-lg flex items-center justify-center transition shrink-0 ${
-                      dictandoPregunta
+                      objetivoVoz === "enunciado"
                         ? "bg-[#7a1c2e] text-white animate-pulse"
                         : "text-slate-500 hover:text-[#14284b] hover:bg-slate-100"
                     }`}
                   >
-                    <svg
-                      className="w-4 h-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="9" y="2" width="6" height="12" rx="3" />
-                      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-                      <line x1="12" y1="18" x2="12" y2="22" />
-                      <line x1="8" y1="22" x2="16" y2="22" />
-                    </svg>
+                    <IconoMicrofono className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -2163,78 +2207,108 @@ export default function DocentePage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    {elecciones.map((el, idx) => (
-                      <div key={el.id} className="flex items-center gap-1.5">
-                        <div className="flex-1 flex items-center rounded-xl border border-slate-300 bg-slate-50/60 focus-within:bg-white focus-within:border-[#7a1c2e] px-2.5 py-1.5 gap-2 min-w-0">
-                          <span className="text-[11px] font-extrabold text-slate-400 shrink-0">
-                            {idx + 1}.
-                          </span>
-                          <input
-                            type="text"
-                            value={el.texto}
-                            onChange={(e) =>
-                              actualizarTextoEleccion(el.id, e.target.value)
-                            }
-                            placeholder={`Elección ${idx + 1}...`}
-                            className="flex-1 bg-transparent text-sm text-[#14284b] focus:outline-none min-w-0"
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setElecciones((prev) =>
-                                prev.map((item) =>
-                                  item.id === el.id
-                                    ? { ...item, correcta: true }
-                                    : item
-                                )
-                              )
-                            }
-                            title="Marcar como respuesta correcta"
-                            className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                              el.correcta
-                                ? "bg-emerald-600 text-white border-emerald-600"
-                                : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                    {elecciones.map((el, idx) => {
+                      const dictandoEsta = objetivoVoz === el.id;
+                      return (
+                        <div key={el.id} className="flex items-center gap-1.5">
+                          <div
+                            className={`flex-1 flex items-center rounded-xl border px-2.5 py-1 gap-1.5 min-w-0 transition ${
+                              dictandoEsta
+                                ? "border-[#7a1c2e] bg-white ring-2 ring-[#7a1c2e]/20"
+                                : "border-slate-300 bg-slate-50/60 focus-within:bg-white focus-within:border-[#7a1c2e]"
                             }`}
                           >
-                            ✓
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setElecciones((prev) =>
-                                prev.map((item) =>
-                                  item.id === el.id
-                                    ? { ...item, correcta: false }
-                                    : item
-                                )
-                              )
-                            }
-                            title="Marcar como respuesta incorrecta"
-                            className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                              !el.correcta
-                                ? "bg-rose-600 text-white border-rose-600"
-                                : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
-                            }`}
-                          >
-                            ×
-                          </button>
-                        </div>
+                            <span className="text-[11px] font-extrabold text-slate-400 shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <input
+                              type="text"
+                              value={el.texto}
+                              onChange={(e) =>
+                                actualizarTextoEleccion(el.id, e.target.value)
+                              }
+                              placeholder={`Elección ${idx + 1}...`}
+                              className="flex-1 bg-transparent py-0.5 text-sm text-[#14284b] focus:outline-none min-w-0"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => alternarDictadoEleccion(el.id, el.texto)}
+                              title={
+                                dictandoEsta
+                                  ? "Detener dictado en esta elección"
+                                  : `Dictar elección ${idx + 1}`
+                              }
+                              aria-label={
+                                dictandoEsta
+                                  ? "Detener dictado en esta elección"
+                                  : `Dictar elección ${idx + 1}`
+                              }
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center transition shrink-0 ${
+                                dictandoEsta
+                                  ? "bg-[#7a1c2e] text-white animate-pulse"
+                                  : "text-slate-400 hover:text-[#14284b] hover:bg-slate-100"
+                              }`}
+                            >
+                              <IconoMicrofono className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
 
-                        {elecciones.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() => quitarFilaEleccion(el.id)}
-                            title="Quitar elección"
-                            className="px-2 py-1.5 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setElecciones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === el.id
+                                      ? { ...item, correcta: true }
+                                      : item
+                                  )
+                                )
+                              }
+                              title="Marcar como respuesta correcta"
+                              className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                el.correcta
+                                  ? "bg-emerald-600 text-white border-emerald-600"
+                                  : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
+                              }`}
+                            >
+                              ✓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setElecciones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === el.id
+                                      ? { ...item, correcta: false }
+                                      : item
+                                  )
+                                )
+                              }
+                              title="Marcar como respuesta incorrecta"
+                              className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                                !el.correcta
+                                  ? "bg-rose-600 text-white border-rose-600"
+                                  : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
+                              }`}
+                            >
+                              ×
+                            </button>
+                          </div>
+
+                          {elecciones.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => quitarFilaEleccion(el.id)}
+                              title="Quitar elección"
+                              className="px-2 py-1.5 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <button
