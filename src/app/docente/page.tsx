@@ -1131,11 +1131,11 @@ export default function DocentePage() {
       ? "nube"
       : sala.pregunta?.config?.visualizacion ?? "barras";
 
-  // Cálculo de segmentos SVG para gráfico de donut (más grande y grueso en pantalla completa)
-  const radioDonut = modoPresentacion ? 105 : 68;
-  const grosorDonut = modoPresentacion ? 32 : 22;
-  const viewBoxDonut = modoPresentacion ? "0 0 260 260" : "0 0 180 180";
-  const centroDonut = modoPresentacion ? 130 : 90;
+  // Cálculo de segmentos SVG para gráfico de donut (más grande en ambas vistas)
+  const radioDonut = modoPresentacion ? 105 : 78;
+  const grosorDonut = modoPresentacion ? 32 : 25;
+  const viewBoxDonut = modoPresentacion ? "0 0 260 260" : "0 0 200 200";
+  const centroDonut = modoPresentacion ? 130 : 100;
   const circunferenciaDonut = 2 * Math.PI * radioDonut;
   let acumuladoOffset = 0;
 
@@ -1283,20 +1283,20 @@ export default function DocentePage() {
               : "grid lg:grid-cols-12 gap-5 items-stretch"
           }
         >
-          {/* COLUMNA IZQUIERDA: SE DISTRIBUYE VERTICALMENTE PARA LLENAR EL ESPACIO */}
+          {/* COLUMNA IZQUIERDA: SE DISTRIBUYE VERTICALMENTE SIN HUECOS EN EL MEDIO */}
           <div
             className={
               modoPresentacion
                 ? "w-full flex-1 flex flex-col"
-                : "lg:col-span-7 flex flex-col justify-between gap-4"
+                : "lg:col-span-7 flex flex-col gap-4"
             }
           >
             {/* ESCENARIO DE PREGUNTA Y RESULTADOS */}
             <section
               className={
                 modoPresentacion
-                  ? "bg-white px-6 py-6 sm:px-10 sm:py-7 rounded-2xl border border-slate-200 shadow-xs space-y-6 flex-1 flex flex-col justify-between"
-                  : "bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5 flex-1 flex flex-col justify-between"
+                  ? "bg-white px-6 py-6 sm:px-10 sm:py-7 rounded-2xl border border-slate-200 shadow-xs space-y-5 flex-1 flex flex-col"
+                  : "bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 flex-1 flex flex-col"
               }
             >
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
@@ -1470,7 +1470,7 @@ export default function DocentePage() {
                   </p>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col justify-between gap-6">
+                <div className="flex-1 flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <h2
                       className={
@@ -1497,7 +1497,7 @@ export default function DocentePage() {
                           className={
                             modoPresentacion
                               ? "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-10 text-center text-base text-slate-400 flex-1 flex items-center justify-center min-h-[280px]"
-                              : "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400"
+                              : "rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400 flex-1 flex items-center justify-center"
                           }
                         >
                           Esperando palabras de los estudiantes...
@@ -1507,7 +1507,7 @@ export default function DocentePage() {
                           className={
                             modoPresentacion
                               ? "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 sm:p-8 flex flex-wrap items-center justify-center gap-4 flex-1 content-center min-h-[280px]"
-                              : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[190px]"
+                              : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 flex-1 content-center min-h-[210px]"
                           }
                         >
                           {conteoPalabras.map(([palabra, cantidad]) => (
@@ -1534,7 +1534,7 @@ export default function DocentePage() {
                         Esperando votos de los estudiantes...
                       </div>
                     ) : (
-                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3.5 flex-1 content-center min-h-[190px]">
+                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3.5 flex-1 content-center min-h-[210px]">
                         {conteoOpciones
                           .filter((item) => item.votos > 0)
                           .map((item) => {
@@ -1570,8 +1570,8 @@ export default function DocentePage() {
                     <div
                       className={
                         modoPresentacion
-                          ? "grid lg:grid-cols-12 gap-8 items-center flex-1 my-auto py-4"
-                          : "grid sm:grid-cols-12 gap-5 items-center py-1"
+                          ? "grid lg:grid-cols-12 gap-8 items-center flex-1 my-auto py-2"
+                          : "grid sm:grid-cols-12 gap-5 items-center flex-1 my-auto py-2"
                       }
                     >
                       <div
@@ -1585,7 +1585,7 @@ export default function DocentePage() {
                           className={
                             modoPresentacion
                               ? "relative w-72 h-72 sm:w-80 sm:h-80 flex items-center justify-center"
-                              : "relative w-44 h-44 flex items-center justify-center"
+                              : "relative w-48 h-48 sm:w-52 sm:h-52 flex items-center justify-center"
                           }
                         >
                           <svg
@@ -1593,7 +1593,7 @@ export default function DocentePage() {
                             className={
                               modoPresentacion
                                 ? "w-72 h-72 sm:w-80 sm:h-80 -rotate-90"
-                                : "w-44 h-44 -rotate-90"
+                                : "w-48 h-48 sm:w-52 sm:h-52 -rotate-90"
                             }
                           >
                             <circle
@@ -1637,7 +1637,7 @@ export default function DocentePage() {
                               className={
                                 modoPresentacion
                                   ? "text-5xl font-black text-[#14284b] block leading-none"
-                                  : "text-2xl font-black text-[#14284b] block leading-none"
+                                  : "text-3xl font-black text-[#14284b] block leading-none"
                               }
                             >
                               {totalVotosOpciones}
@@ -1646,7 +1646,7 @@ export default function DocentePage() {
                               className={
                                 modoPresentacion
                                   ? "text-sm font-bold text-slate-500 mt-1 block"
-                                  : "text-[11px] font-semibold text-slate-500"
+                                  : "text-xs font-semibold text-slate-500 mt-0.5 block"
                               }
                             >
                               {totalVotosOpciones === 1 ? "voto" : "votos"}
@@ -1659,7 +1659,7 @@ export default function DocentePage() {
                         className={
                           modoPresentacion
                             ? "lg:col-span-7 space-y-3"
-                            : "sm:col-span-7 space-y-2"
+                            : "sm:col-span-7 space-y-2.5"
                         }
                       >
                         {conteoOpciones.map((item, idx) => {
@@ -1711,7 +1711,7 @@ export default function DocentePage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex-1 flex flex-col justify-center gap-3.5">
+                    <div className="flex-1 flex flex-col justify-center gap-3.5 my-auto">
                       {conteoOpciones.map((item, idx) => {
                         const pct =
                           totalVotosOpciones > 0
