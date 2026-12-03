@@ -164,8 +164,9 @@ function clonarRespuestasDeSlide(lista: unknown, slideId: string): Respuesta[] {
   for (const r of lista) {
     const item =
       r && typeof r === "object" ? (r as Record<string, unknown>) : {};
-    const sid = typeof item.slideId === "string" ? item.slideId : slideId;
-    if (sid !== slideId) continue;
+    if (typeof item.slideId !== "string" || item.slideId !== slideId) {
+      continue;
+    }
 
     limpias.push({
       id: String(
@@ -334,14 +335,22 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
 
   if (errSala || !filaSala) return null;
 
-  const { data: filasResp } = await supabase
-    .from("respuestas")
-    .select("id, nombre, valor, creada_en")
-    .eq("sala_codigo", codigoLimpio)
-    .order("creada_en", { ascending: true });
+  const rawPregunta =
+    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
 
-  const respuestasTabla: Respuesta[] = (filasResp ?? []).map(
-    (r: Record<string, unknown>) => {
+  const tieneSlidesGuardados =
+    Array.isArray(rawPregunta?._slides) &&
+    (rawPregunta._slides as unknown[]).length > 0;
+
+  let respuestasTabla: Respuesta[] = [];
+  if (!tieneSlidesGuardados) {
+    const { data: filasResp } = await supabase
+      .from("respuestas")
+      .select("id, nombre, valor, creada_en")
+      .eq("sala_codigo", codigoLimpio)
+      .order("creada_en", { ascending: true });
+
+    respuestasTabla = (filasResp ?? []).map((r: Record<string, unknown>) => {
       const parsed = deserializarValorDB(String(r.valor ?? ""));
       return {
         id: String(r.id),
@@ -350,11 +359,8 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
         comentario: parsed.comentario,
         ts: r.creada_en ? new Date(String(r.creada_en)).getTime() : Date.now(),
       };
-    }
-  );
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
+    });
+  }
 
   const {
     preguntaActual,
@@ -362,7 +368,6 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     slideIndex,
     historialPreguntas,
     esperandoQr,
-    conectadosMapa,
     participantesConectados,
   } = extraerSlidesYActiva(rawPregunta, respuestasTabla);
 
@@ -741,6 +746,7 @@ export async function editarSlideSala(
     if (idx !== indiceAEditar) {
       return { ...s, respuestas: respuestasPropias };
     }
+    const cambioDeTipo = s.tipo !== datos.tipo;
     return {
       ...s,
       tipo: datos.tipo,
@@ -748,7 +754,7 @@ export async function editarSlideSala(
       opciones: tieneOpciones ? datos.opciones : [],
       opcionesCorrectas: datos.tipo === "test" ? datos.opcionesCorrectas : [],
       config: configNormalizada,
-      respuestas: respuestasPropias,
+      respuestas: cambioDeTipo ? [] : respuestasPropias,
     };
   });
 
@@ -1006,6 +1012,8 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
 
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual) return null;
+
+  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
 
   const { data: filaSala } = await supabase
     .from("salas")
