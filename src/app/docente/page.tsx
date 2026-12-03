@@ -131,7 +131,6 @@ async function persistirTituloSalaEnSupabase(
   codigo: string,
   nuevoTitulo: string
 ): Promise<boolean> {
-  // Intentamos actualizar columna `titulo` directamente en la tabla `salas`
   const resDirecta = await supabase
     .from("salas")
     .update({ titulo: nuevoTitulo })
@@ -139,7 +138,6 @@ async function persistirTituloSalaEnSupabase(
 
   if (!resDirecta.error) return true;
 
-  // Si la sala se guarda dentro de una columna JSON/JSONB (`data` o `payload`), intentamos actualizarla también
   const lectura = await supabase
     .from("salas")
     .select("*")
@@ -152,7 +150,9 @@ async function persistirTituloSalaEnSupabase(
   if (fila.data && typeof fila.data === "object" && !Array.isArray(fila.data)) {
     const resData = await supabase
       .from("salas")
-      .update({ data: { ...(fila.data as Record<string, unknown>), titulo: nuevoTitulo } })
+      .update({
+        data: { ...(fila.data as Record<string, unknown>), titulo: nuevoTitulo },
+      })
       .eq("codigo", codigo);
     if (!resData.error) return true;
   }
@@ -179,7 +179,7 @@ export default function DocentePage() {
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
   const [abriendoCodigo, setAbriendoCodigo] = useState<string | null>(null);
 
-  // Edición rápida del nombre en la lista de clases
+  // Edición rápida del nombre (en lista de clases y dentro de la clase)
   const [editandoNombreCodigo, setEditandoNombreCodigo] = useState<string | null>(null);
   const [borradorNombreClase, setBorradorNombreClase] = useState("");
   const [guardandoNombreCodigo, setGuardandoNombreCodigo] = useState<string | null>(null);
@@ -238,10 +238,11 @@ export default function DocentePage() {
     };
   }, [detenerDictado]);
 
-  const iniciarEdicionNombreClase = (item: Sala) => {
+  const iniciarEdicionNombreClase = (codigo: string, tituloActual: string) => {
     setAvisoListaClases("");
-    setEditandoNombreCodigo(item.codigo);
-    setBorradorNombreClase(limpiarTextoVisible(item.titulo));
+    setAvisoSala("");
+    setEditandoNombreCodigo(codigo);
+    setBorradorNombreClase(limpiarTextoVisible(tituloActual));
   };
 
   const cancelarEdicionNombreClase = () => {
@@ -254,28 +255,32 @@ export default function DocentePage() {
     const limpio = borradorNombreClase.trim();
     if (!limpio) {
       setAvisoListaClases("El nombre de la clase no puede estar vacío.");
+      setAvisoSala("El nombre de la clase no puede estar vacío.");
       return;
     }
 
     setAvisoListaClases("");
+    setAvisoSala("");
     setGuardandoNombreCodigo(codigo);
 
-    // Actualizamos el estado local de inmediato
     setHistorial((prev) =>
       prev.map((item) =>
         item.codigo === codigo ? { ...item, titulo: limpio } : item
       )
     );
-    setSala((prev) => (prev && prev.codigo === codigo ? { ...prev, titulo: limpio } : prev));
+    setSala((prev) =>
+      prev && prev.codigo === codigo ? { ...prev, titulo: limpio } : prev
+    );
     setEditandoNombreCodigo(null);
     setBorradorNombreClase("");
 
     try {
       const guardado = await persistirTituloSalaEnSupabase(codigo, limpio);
       if (!guardado) {
-        setAvisoListaClases(
-          "Nombre actualizado en pantalla, pero no se pudo confirmar el guardado en la base de datos."
-        );
+        const msg =
+          "Nombre actualizado en pantalla, pero no se pudo confirmar el guardado en la base de datos.";
+        setAvisoListaClases(msg);
+        setAvisoSala(msg);
       }
     } finally {
       setGuardandoNombreCodigo(null);
@@ -557,6 +562,7 @@ export default function DocentePage() {
 
   const activarPresentacion = useCallback(() => {
     detenerDictado();
+    cancelarEdicionNombreClase();
     setIndiceEditando(null);
     setAvisoSala("");
     setMostrarQrModal(false);
@@ -594,6 +600,7 @@ export default function DocentePage() {
 
   const salirDeClase = useCallback(() => {
     detenerDictado();
+    cancelarEdicionNombreClase();
     setIndiceEditando(null);
     setMostrarQrModal(false);
     setModoPresentacion(false);
@@ -690,6 +697,7 @@ export default function DocentePage() {
   };
 
   const handleEditarClase = async (codigo: string) => {
+    cancelarEdicionNombreClase();
     setAvisoSala("");
     setIndiceEditando(null);
     setAbriendoCodigo(codigo);
@@ -709,6 +717,7 @@ export default function DocentePage() {
   };
 
   const handleComenzarClase = async (codigo: string) => {
+    cancelarEdicionNombreClase();
     setAvisoSala("");
     setIndiceEditando(null);
     setAbriendoCodigo(codigo);
@@ -937,6 +946,7 @@ export default function DocentePage() {
     (nuevoIndice: number) => {
       if (!sala || nuevoIndice < 0 || nuevoIndice >= sala.slides.length) return;
       detenerDictado();
+      cancelarEdicionNombreClase();
       setIndiceEditando(null);
       setAvisoSala("");
       setMostrarQrModal(false);
@@ -1053,6 +1063,11 @@ export default function DocentePage() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (editandoNombreCodigo) {
+          e.preventDefault();
+          cancelarEdicionNombreClase();
+          return;
+        }
         if (mostrarQrModal) {
           setMostrarQrModal(false);
           return;
@@ -1096,6 +1111,7 @@ export default function DocentePage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     sala,
+    editandoNombreCodigo,
     mostrarQrModal,
     indiceEditando,
     limpiarFormularioPregunta,
@@ -1549,7 +1565,7 @@ export default function DocentePage() {
                               <button
                                 type="button"
                                 onClick={cancelarEdicionNombreClase}
-                                className="px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-600 transition"
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-600 transition"
                               >
                                 Cancelar
                               </button>
@@ -1558,7 +1574,9 @@ export default function DocentePage() {
                             <div className="flex items-center gap-1.5 min-w-0">
                               <button
                                 type="button"
-                                onClick={() => iniciarEdicionNombreClase(item)}
+                                onClick={() =>
+                                  iniciarEdicionNombreClase(item.codigo, item.titulo)
+                                }
                                 title="Editar nombre de la clase"
                                 aria-label={`Editar nombre de la clase ${limpiarTextoVisible(
                                   item.titulo
@@ -1626,6 +1644,9 @@ export default function DocentePage() {
 
   // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN EN PANTALLA COMPLETA)
   const tituloClaseLimpio = limpiarTextoVisible(sala.titulo);
+  const editandoNombreEnSala =
+    !modoPresentacion && editandoNombreCodigo === sala.codigo;
+  const guardandoNombreEnSala = guardandoNombreCodigo === sala.codigo;
   const enunciadoLimpio = sala.pregunta
     ? limpiarTextoVisible(sala.pregunta.enunciado)
     : "";
@@ -1750,7 +1771,7 @@ export default function DocentePage() {
               : "py-3 bg-white border-slate-200 shadow-2xs"
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!modoPresentacion && (
               <button
                 type="button"
@@ -1760,10 +1781,62 @@ export default function DocentePage() {
                 ← Clases
               </button>
             )}
-            <div className="min-w-0 flex items-center gap-2.5">
-              <h1 className="text-base sm:text-lg font-extrabold text-[#14284b] truncate">
-                {tituloClaseLimpio}
-              </h1>
+            <div className="min-w-0 flex items-center gap-2 flex-1">
+              {editandoNombreEnSala ? (
+                <div className="flex flex-wrap items-center gap-1.5 flex-1 max-w-md">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={borradorNombreClase}
+                    onChange={(e) => setBorradorNombreClase(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void guardarNombreClase(sala.codigo);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelarEdicionNombreClase();
+                      }
+                    }}
+                    aria-label="Editar nombre de la clase"
+                    className="rounded-lg border border-[#7a1c2e] bg-white px-2.5 py-1 text-sm sm:text-base font-extrabold text-[#14284b] focus:outline-none focus:ring-2 focus:ring-[#7a1c2e]/20 min-w-[160px] flex-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={guardandoNombreEnSala}
+                    onClick={() => void guardarNombreClase(sala.codigo)}
+                    className="px-2.5 py-1 rounded-lg bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition disabled:opacity-50"
+                  >
+                    {guardandoNombreEnSala ? "..." : "Guardar"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelarEdicionNombreClase}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-600 transition"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {!modoPresentacion && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        iniciarEdicionNombreClase(sala.codigo, sala.titulo)
+                      }
+                      title="Editar nombre de la clase"
+                      aria-label={`Editar nombre de la clase ${tituloClaseLimpio}`}
+                      className="w-7 h-7 rounded-lg text-slate-400 hover:text-[#7a1c2e] hover:bg-[#7a1c2e]/10 flex items-center justify-center transition shrink-0"
+                    >
+                      <IconoLapiz className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <h1 className="text-base sm:text-lg font-extrabold text-[#14284b] truncate">
+                    {tituloClaseLimpio}
+                  </h1>
+                </>
+              )}
               <span className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#7a1c2e]/10 text-[#7a1c2e] border border-[#7a1c2e]/15 shrink-0">
                 {sala.codigo}
               </span>
