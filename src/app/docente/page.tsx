@@ -52,14 +52,18 @@ interface ReconocimientoVozInstancia {
 
 type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
 
-const PALETA_DONUT = [
+const PALETA_VIBRANTE = [
   "#7a1c2e",
   "#14284b",
   "#2563eb",
-  "#0d9488",
+  "#059669",
   "#d97706",
   "#7c3aed",
+  "#e11d48",
+  "#0891b2",
 ];
+
+const INCLINACIONES_NUBE = [-4, 2, -2, 4, -3, 1, 3, -1];
 
 function limpiarTextoVisible(texto: string): string {
   return texto
@@ -1090,7 +1094,7 @@ export default function DocentePage() {
       opcion: limpiarTextoVisible(op),
       votos: 0,
       esCorrecta: correctasSet.has(op.trim().toLowerCase()),
-      color: PALETA_DONUT[idx % PALETA_DONUT.length],
+      color: PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length],
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
@@ -1410,12 +1414,42 @@ export default function DocentePage() {
   const puedeEditarActual =
     sala.slideIndex >= 0 && sala.slideIndex < sala.slides.length;
 
-  const radioDonut = modoPresentacion ? 104 : 74;
-  const grosorDonut = modoPresentacion ? 30 : 24;
-  const viewBoxDonut = modoPresentacion ? "0 0 256 256" : "0 0 192 192";
-  const centroDonut = modoPresentacion ? 128 : 96;
+  const radioDonut = modoPresentacion ? 108 : 74;
+  const grosorDonut = modoPresentacion ? 32 : 24;
+  const viewBoxDonut = modoPresentacion ? "0 0 264 264" : "0 0 192 192";
+  const centroDonut = modoPresentacion ? 132 : 96;
   const circunferenciaDonut = 2 * Math.PI * radioDonut;
   let acumuladoOffset = 0;
+
+  const itemsNubeOrganica: Array<{
+    texto: string;
+    cantidad: number;
+    pct: number;
+  }> =
+    sala.pregunta?.tipo === "nube"
+      ? conteoPalabras.map(([palabra, cantidad]) => ({
+          texto: palabra,
+          cantidad,
+          pct:
+            sala.respuestas.length > 0
+              ? Math.round((cantidad / sala.respuestas.length) * 100)
+              : 0,
+        }))
+      : conteoOpciones
+          .filter((item) => item.votos > 0)
+          .map((item) => ({
+            texto: item.opcion,
+            cantidad: item.votos,
+            pct:
+              totalVotosOpciones > 0
+                ? Math.round((item.votos / totalVotosOpciones) * 100)
+                : 0,
+          }));
+
+  const maxCantidadNube = itemsNubeOrganica.reduce(
+    (max, item) => Math.max(max, item.cantidad),
+    1
+  );
 
   const renderMetrica = (votos: number, pct: number) => {
     const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
@@ -1424,8 +1458,8 @@ export default function DocentePage() {
         <span
           className={
             modoPresentacion
-              ? "text-lg font-black text-[#14284b] shrink-0"
-              : "text-xs font-black text-[#14284b] shrink-0"
+              ? "text-xl font-black text-[#14284b] shrink-0 tabular-nums"
+              : "text-xs font-black text-[#14284b] shrink-0 tabular-nums"
           }
         >
           {pct}%
@@ -1437,8 +1471,8 @@ export default function DocentePage() {
         <span
           className={
             modoPresentacion
-              ? "text-lg font-black text-[#14284b] shrink-0"
-              : "text-xs font-black text-[#14284b] shrink-0"
+              ? "text-xl font-black text-[#14284b] shrink-0 tabular-nums"
+              : "text-xs font-black text-[#14284b] shrink-0 tabular-nums"
           }
         >
           {etiquetaVotos}
@@ -1446,11 +1480,11 @@ export default function DocentePage() {
       );
     }
     return (
-      <span className="inline-flex items-baseline gap-1.5 shrink-0">
+      <span className="inline-flex items-baseline gap-1.5 shrink-0 tabular-nums">
         <span
           className={
             modoPresentacion
-              ? "text-lg font-black text-[#14284b]"
+              ? "text-xl font-black text-[#14284b]"
               : "text-xs font-black text-[#14284b]"
           }
         >
@@ -1474,14 +1508,26 @@ export default function DocentePage() {
       ref={presentacionRef}
       className={
         modoPresentacion
-          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-slate-50 text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col"
+          ? "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff8f6] via-[#f7f9ff] to-[#eefaf6] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
+      {/* DECORACIÓN SUAVE DE FONDO SOLO EN MODO PRESENTACIÓN */}
+      {modoPresentacion && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 overflow-hidden -z-0"
+        >
+          <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-amber-300/20 blur-3xl" />
+          <div className="absolute top-1/3 -left-24 w-96 h-96 rounded-full bg-sky-300/20 blur-3xl" />
+          <div className="absolute -bottom-28 right-1/4 w-96 h-96 rounded-full bg-rose-300/20 blur-3xl" />
+        </div>
+      )}
+
       <div
         className={
           modoPresentacion
-            ? "w-full flex-1 flex flex-col space-y-4"
+            ? "w-full flex-1 flex flex-col space-y-4 relative z-10"
             : "max-w-7xl mx-auto space-y-4"
         }
       >
@@ -1492,7 +1538,13 @@ export default function DocentePage() {
         )}
 
         {/* BARRA SUPERIOR LIMPIA Y SIN CORTES */}
-        <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs">
+        <header
+          className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border transition ${
+            modoPresentacion
+              ? "bg-white/85 backdrop-blur-md border-white/80 shadow-sm"
+              : "bg-white border-slate-200 shadow-2xs"
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             {!modoPresentacion && (
               <button
@@ -1507,7 +1559,7 @@ export default function DocentePage() {
               <h1 className="text-base sm:text-lg font-extrabold text-[#14284b] truncate">
                 {tituloClaseLimpio}
               </h1>
-              <span className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-slate-100 text-[#14284b] border border-slate-200 shrink-0">
+              <span className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#7a1c2e]/10 text-[#7a1c2e] border border-[#7a1c2e]/15 shrink-0">
                 {sala.codigo}
               </span>
             </div>
@@ -1705,7 +1757,7 @@ export default function DocentePage() {
               : "grid lg:grid-cols-12 gap-4 items-start"
           }
         >
-          {/* COLUMNA IZQUIERDA: PREGUNTA ACTIVA Y RESULTADOS COMPACTOS */}
+          {/* COLUMNA IZQUIERDA: PREGUNTA ACTIVA Y RESULTADOS */}
           <div
             className={
               modoPresentacion
@@ -1716,7 +1768,7 @@ export default function DocentePage() {
             <section
               className={
                 modoPresentacion
-                  ? "bg-white px-6 py-6 sm:px-10 sm:py-7 rounded-2xl border border-slate-200 shadow-2xs space-y-5 flex-1 flex flex-col"
+                  ? "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-lg space-y-6 flex-1 flex flex-col"
                   : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
               }
             >
@@ -1732,18 +1784,21 @@ export default function DocentePage() {
 
                   {!esDiapositivaQr && sala.pregunta && (
                     <span
-                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
                         sala.pregunta.abierta
-                          ? "bg-emerald-100 text-emerald-700"
+                          ? "bg-emerald-100 text-emerald-800"
                           : "bg-slate-200 text-slate-700"
                       }`}
                     >
+                      {sala.pregunta.abierta && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+                      )}
                       {sala.pregunta.abierta ? "En vivo" : "Cerrada"}
                     </span>
                   )}
 
                   {!esDiapositivaQr && (
-                    <span className="text-xs font-bold text-slate-500 ml-1">
+                    <span className="text-xs font-extrabold text-[#7a1c2e] bg-[#7a1c2e]/8 px-2.5 py-0.5 rounded-full ml-1 tabular-nums">
                       {sala.respuestas.length}{" "}
                       {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                     </span>
@@ -1931,16 +1986,16 @@ export default function DocentePage() {
               {esDiapositivaQr ? (
                 <div className="py-6 flex-1 flex flex-col items-center justify-center text-center gap-5">
                   <div className="space-y-1">
-                    <p className="text-sm font-bold uppercase tracking-wider text-[#7a1c2e]">
-                      Escanea para unirte a la clase
+                    <p className="text-sm font-extrabold uppercase tracking-widest text-[#7a1c2e]">
+                      ¡Súmate a la clase en vivo!
                     </p>
-                    <div className="text-5xl sm:text-6xl font-black tracking-widest text-[#14284b]">
+                    <div className="text-5xl sm:text-7xl font-black tracking-widest text-[#14284b]">
                       {sala.codigo}
                     </div>
                   </div>
 
                   {qrUrl && (
-                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-slate-200 p-4 bg-white shadow-sm">
+                    <div className="relative inline-flex items-center justify-center rounded-3xl border-2 border-[#7a1c2e]/20 p-4 bg-white shadow-md">
                       <img
                         src={qrUrl}
                         alt={`QR de la sala ${sala.codigo}`}
@@ -1956,8 +2011,8 @@ export default function DocentePage() {
                     </div>
                   )}
 
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#14284b]/10 text-[#14284b] text-xs sm:text-sm font-extrabold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
                     {sala.participantesConectados}{" "}
                     {sala.participantesConectados === 1
                       ? "estudiante conectado"
@@ -1974,12 +2029,18 @@ export default function DocentePage() {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div
+                  className={
+                    modoPresentacion
+                      ? "space-y-6 flex-1 flex flex-col justify-center"
+                      : "space-y-4"
+                  }
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <h2
                       className={
                         modoPresentacion
-                          ? "text-3xl sm:text-4xl font-extrabold text-[#14284b] leading-snug"
+                          ? "text-3xl sm:text-5xl font-black text-[#14284b] leading-tight tracking-tight"
                           : "text-lg sm:text-xl font-extrabold text-[#14284b] leading-snug"
                       }
                     >
@@ -1987,75 +2048,83 @@ export default function DocentePage() {
                     </h2>
 
                     {resumenTest && mostrarSolucionTest && (
-                      <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
+                      <span className="px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
                         {resumenTest.pctAciertos}% aciertos ({resumenTest.aciertos}/
                         {resumenTest.total})
                       </span>
                     )}
                   </div>
 
+                  {/* NUBE ORGÁNICA SIN CAJAS CUADRADAS */}
                   {visualizacionActiva === "nube" ? (
-                    sala.pregunta.tipo === "nube" ? (
-                      conteoPalabras.length === 0 ? (
-                        <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-7 text-center text-xs text-slate-400">
-                          Esperando palabras de los estudiantes...
-                        </div>
-                      ) : (
-                        <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[180px]">
-                          {conteoPalabras.map(([palabra, cantidad]) => (
-                            <span
-                              key={palabra}
-                              style={{
-                                fontSize: `${Math.min(
-                                  modoPresentacion ? 52 : 38,
-                                  (modoPresentacion ? 22 : 17) + cantidad * 4
-                                )}px`,
-                              }}
-                              className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-2xs"
-                            >
-                              {palabra}{" "}
-                              <span className="text-xs font-black text-[#7a1c2e] align-middle ml-1">
-                                {cantidad}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      )
-                    ) : totalVotosOpciones === 0 ? (
-                      <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-7 text-center text-xs text-slate-400">
-                        Esperando votos de los estudiantes...
+                    itemsNubeOrganica.length === 0 ? (
+                      <div
+                        className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
+                          modoPresentacion
+                            ? "bg-white/60 min-h-[300px] p-10 text-base font-medium"
+                            : "bg-slate-50 p-7 text-xs"
+                        }`}
+                      >
+                        <span>Esperando respuestas de los estudiantes...</span>
                       </div>
                     ) : (
-                      <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 flex flex-wrap items-center justify-center gap-3 min-h-[180px]">
-                        {conteoOpciones
-                          .filter((item) => item.votos > 0)
-                          .map((item) => {
-                            const pct =
-                              totalVotosOpciones > 0
-                                ? Math.round((item.votos / totalVotosOpciones) * 100)
-                                : 0;
-                            return (
+                      <div
+                        className={`relative flex flex-wrap items-center justify-center content-center ${
+                          modoPresentacion
+                            ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/75 to-amber-50/80 border border-white shadow-inner px-8 py-10 gap-x-8 gap-y-5 min-h-[320px] flex-1"
+                            : "rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 gap-x-5 gap-y-3 min-h-[180px]"
+                        }`}
+                      >
+                        {itemsNubeOrganica.map((item, idx) => {
+                          const proporcion = item.cantidad / maxCantidadNube;
+                          const colorPalabra =
+                            PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
+                          const rotacion =
+                            INCLINACIONES_NUBE[idx % INCLINACIONES_NUBE.length];
+                          const tamanoPx = modoPresentacion
+                            ? Math.round(24 + proporcion * 38)
+                            : Math.round(16 + proporcion * 22);
+                          const pesoFuente =
+                            proporcion >= 0.75
+                              ? 900
+                              : proporcion >= 0.4
+                              ? 800
+                              : 700;
+
+                          return (
+                            <span
+                              key={item.texto}
+                              style={{
+                                fontSize: `${tamanoPx}px`,
+                                color: colorPalabra,
+                                fontWeight: pesoFuente,
+                                transform: `rotate(${rotacion}deg)`,
+                              }}
+                              className={`inline-flex items-baseline gap-1.5 select-none transition-all duration-500 hover:scale-110 leading-none px-1.5 py-1 ${
+                                modoPresentacion && proporcion >= 0.85
+                                  ? "animate-pulse"
+                                  : ""
+                              }`}
+                            >
+                              <span className="drop-shadow-2xs">{item.texto}</span>
                               <span
-                                key={item.opcion}
                                 style={{
-                                  fontSize: `${Math.min(
-                                    modoPresentacion ? 48 : 36,
-                                    (modoPresentacion ? 20 : 16) + item.votos * 4
-                                  )}px`,
+                                  backgroundColor: `${colorPalabra}18`,
+                                  color: colorPalabra,
                                 }}
-                                className="px-4 py-2 rounded-2xl bg-white text-[#14284b] font-extrabold border border-slate-200 shadow-2xs"
+                                className="text-xs font-black px-2 py-0.5 rounded-full align-middle tabular-nums"
                               >
-                                {item.opcion}{" "}
-                                <span className="text-xs font-black text-[#7a1c2e] align-middle ml-1">
-                                  {modoMetricasVista === "porcentaje"
-                                    ? `${pct}%`
-                                    : modoMetricasVista === "conteo"
-                                    ? item.votos
-                                    : `${pct}% (${item.votos})`}
-                                </span>
+                                {sala.pregunta?.tipo === "nube"
+                                  ? item.cantidad
+                                  : modoMetricasVista === "porcentaje"
+                                  ? `${item.pct}%`
+                                  : modoMetricasVista === "conteo"
+                                  ? item.cantidad
+                                  : `${item.pct}%`}
                               </span>
-                            );
-                          })}
+                            </span>
+                          );
+                        })}
                       </div>
                     )
                   ) : visualizacionActiva === "donut" ? (
@@ -2076,7 +2145,7 @@ export default function DocentePage() {
                         <div
                           className={
                             modoPresentacion
-                              ? "relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center"
+                              ? "relative w-68 h-68 sm:w-76 sm:h-76 flex items-center justify-center"
                               : "relative w-48 h-48 flex items-center justify-center"
                           }
                         >
@@ -2084,7 +2153,7 @@ export default function DocentePage() {
                             viewBox={viewBoxDonut}
                             className={
                               modoPresentacion
-                                ? "w-64 h-64 sm:w-72 sm:h-72 -rotate-90"
+                                ? "w-68 h-68 sm:w-76 sm:h-76 -rotate-90"
                                 : "w-48 h-48 -rotate-90"
                             }
                           >
@@ -2112,6 +2181,7 @@ export default function DocentePage() {
                                     cy={centroDonut}
                                     r={radioDonut}
                                     fill="none"
+                                    strokeLinecap="round"
                                     stroke={
                                       mostrarSolucionTest && item.esCorrecta
                                         ? "#059669"
@@ -2120,6 +2190,7 @@ export default function DocentePage() {
                                     strokeWidth={grosorDonut}
                                     strokeDasharray={dashArray}
                                     strokeDashoffset={dashOffset}
+                                    className="transition-all duration-500"
                                   />
                                 );
                               })}
@@ -2128,13 +2199,13 @@ export default function DocentePage() {
                             <span
                               className={
                                 modoPresentacion
-                                  ? "text-5xl font-black text-[#14284b] block leading-none"
-                                  : "text-3xl font-black text-[#14284b] block leading-none"
+                                  ? "text-5xl font-black text-[#14284b] block leading-none tabular-nums"
+                                  : "text-3xl font-black text-[#14284b] block leading-none tabular-nums"
                               }
                             >
                               {totalVotosOpciones}
                             </span>
-                            <span className="text-xs font-semibold text-slate-500 mt-0.5 block">
+                            <span className="text-xs font-bold text-slate-500 mt-1 block">
                               {totalVotosOpciones === 1 ? "voto" : "votos"}
                             </span>
                           </div>
@@ -2144,7 +2215,7 @@ export default function DocentePage() {
                       <div
                         className={
                           modoPresentacion
-                            ? "lg:col-span-7 space-y-2.5"
+                            ? "lg:col-span-7 space-y-3"
                             : "sm:col-span-7 space-y-2"
                         }
                       >
@@ -2160,21 +2231,23 @@ export default function DocentePage() {
                           return (
                             <div
                               key={item.opcion}
-                              className={`rounded-xl border flex items-center justify-between gap-3 ${
+                              className={`rounded-2xl border flex items-center justify-between gap-3 transition ${
                                 destacarCorrecta
-                                  ? "border-emerald-500 bg-emerald-50/70"
+                                  ? "border-emerald-500 bg-emerald-50/80"
+                                  : modoPresentacion
+                                  ? "border-slate-200/80 bg-white/80 shadow-2xs"
                                   : "border-slate-200 bg-slate-50/60"
-                              } ${modoPresentacion ? "px-5 py-3" : "px-3.5 py-2"}`}
+                              } ${modoPresentacion ? "px-5 py-3.5" : "px-3.5 py-2"}`}
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex items-center gap-3 min-w-0">
                                 <span
                                   style={{ backgroundColor: colorBadge }}
-                                  className="w-3 h-3 rounded-full shrink-0"
+                                  className="w-3.5 h-3.5 rounded-full shrink-0"
                                 />
                                 <span
                                   className={
                                     modoPresentacion
-                                      ? "font-bold text-lg text-[#14284b] truncate"
+                                      ? "font-extrabold text-xl text-[#14284b] truncate"
                                       : "font-bold text-xs sm:text-sm text-[#14284b] truncate"
                                   }
                                 >
@@ -2193,7 +2266,7 @@ export default function DocentePage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className={modoPresentacion ? "space-y-3.5" : "space-y-2.5"}>
                       {conteoOpciones.map((item, idx) => {
                         const pct =
                           totalVotosOpciones > 0
@@ -2201,21 +2274,29 @@ export default function DocentePage() {
                             : 0;
                         const destacarCorrecta =
                           mostrarSolucionTest && item.esCorrecta;
+                        const colorBarra = destacarCorrecta
+                          ? "#059669"
+                          : item.color;
 
                         return (
                           <div
                             key={item.opcion}
-                            className={`rounded-xl border transition space-y-1.5 ${
+                            className={`rounded-2xl border transition space-y-2 ${
                               destacarCorrecta
-                                ? "border-emerald-500 bg-emerald-50/70"
+                                ? "border-emerald-500 bg-emerald-50/80"
+                                : modoPresentacion
+                                ? "border-slate-200/80 bg-white/85 shadow-2xs"
                                 : "border-slate-200 bg-slate-50/60"
-                            } ${modoPresentacion ? "px-5 py-3.5" : "p-3"}`}
+                            } ${modoPresentacion ? "px-6 py-4" : "p-3"}`}
                           >
                             <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
                                 <span
-                                  className={`w-6 h-6 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
-                                    destacarCorrecta ? "bg-emerald-600" : "bg-[#14284b]"
+                                  style={{ backgroundColor: colorBarra }}
+                                  className={`rounded-full text-white font-extrabold flex items-center justify-center shrink-0 ${
+                                    modoPresentacion
+                                      ? "w-8 h-8 text-sm"
+                                      : "w-6 h-6 text-[11px]"
                                   }`}
                                 >
                                   {destacarCorrecta ? "✓" : idx + 1}
@@ -2223,21 +2304,31 @@ export default function DocentePage() {
                                 <span
                                   className={
                                     modoPresentacion
-                                      ? "font-bold text-lg text-[#14284b]"
+                                      ? "font-extrabold text-xl text-[#14284b]"
                                       : "font-bold text-xs sm:text-sm text-[#14284b]"
                                   }
                                 >
                                   {item.opcion}
                                 </span>
+                                {destacarCorrecta && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
+                                    Correcta
+                                  </span>
+                                )}
                               </div>
                               {renderMetrica(item.votos, pct)}
                             </div>
-                            <div className="w-full h-2.5 bg-white rounded-full overflow-hidden border border-slate-200/70">
+                            <div
+                              className={`w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200/60 ${
+                                modoPresentacion ? "h-4" : "h-2.5"
+                              }`}
+                            >
                               <div
-                                style={{ width: `${pct}%` }}
-                                className={`h-full transition-all duration-300 ${
-                                  destacarCorrecta ? "bg-emerald-600" : "bg-[#7a1c2e]"
-                                }`}
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundColor: colorBarra,
+                                }}
+                                className="h-full rounded-full transition-all duration-500 ease-out"
                               />
                             </div>
                           </div>
