@@ -1791,6 +1791,20 @@ export default function DocentePage() {
                   >
                     {esDiapositivaQr ? "Iniciar →" : "Sig. →"}
                   </button>
+
+                  {!modoPresentacion && puedeEditarActual && (
+                    <button
+                      type="button"
+                      onClick={() => iniciarEdicionSlide(sala.slideIndex)}
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition ${
+                        indiceEditando === sala.slideIndex
+                          ? "bg-amber-500 text-white border-amber-500"
+                          : "border-[#14284b]/30 bg-slate-50 text-[#14284b] hover:bg-[#14284b] hover:text-white"
+                      }`}
+                    >
+                      Editar pregunta
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -2196,16 +2210,6 @@ export default function DocentePage() {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {puedeEditarActual && indiceEditando !== sala.slideIndex && (
-                    <button
-                      type="button"
-                      onClick={() => iniciarEdicionSlide(sala.slideIndex)}
-                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#14284b] text-xs font-bold transition"
-                    >
-                      Editar pregunta
-                    </button>
-                  )}
-
                   {estaEditando && (
                     <button
                       type="button"
