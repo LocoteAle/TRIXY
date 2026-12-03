@@ -9,6 +9,7 @@ export type ConfigPregunta = {
   visualizacion: TipoVisualizacion;
   respuestasMultiples: boolean;
   permitirComentarios: boolean;
+  modoMetricas?: "ambos" | "conteo" | "porcentaje";
 };
 
 export const CONFIG_DEFECTO: ConfigPregunta = {
@@ -120,10 +121,18 @@ function normalizarConfig(
       ? "nube"
       : "barras";
 
+  const modoValido =
+    obj.modoMetricas === "ambos" ||
+    obj.modoMetricas === "conteo" ||
+    obj.modoMetricas === "porcentaje"
+      ? obj.modoMetricas
+      : undefined;
+
   return {
     visualizacion: visValida,
     respuestasMultiples: Boolean(obj.respuestasMultiples),
     permitirComentarios: Boolean(obj.permitirComentarios),
+    ...(modoValido ? { modoMetricas: modoValido } : {}),
   };
 }
 
@@ -146,6 +155,27 @@ function deserializarValorDB(rawValor: string): {
     };
   }
   return { valor: rawValor.trim() };
+}
+
+function clonarRespuestas(lista: unknown, slideId: string): Respuesta[] {
+  if (!Array.isArray(lista)) return [];
+  return lista.map((r) => {
+    const item = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    return {
+      id: String(item.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      nombre: String(item.nombre ?? "Estudiante"),
+      valor: String(item.valor ?? ""),
+      valores: Array.isArray(item.valores)
+        ? item.valores.map((v) => String(v))
+        : undefined,
+      comentario:
+        typeof item.comentario === "string" && item.comentario.trim()
+          ? item.comentario
+          : undefined,
+      ts: typeof item.ts === "number" ? item.ts : Date.now(),
+      slideId: String(item.slideId ?? slideId),
+    };
+  });
 }
 
 function extraerSlidesYActiva(
@@ -171,7 +201,7 @@ function extraerSlidesYActiva(
   const participantesConectados = Object.keys(conectadosMapa).length;
 
   let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
-    ? (rawPregunta._slides as SlidePregunta[]).map((s) => {
+    ? (rawPregunta._slides as Record<string, unknown>[]).map((s) => {
         const sId = String(
           s.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         );
@@ -186,12 +216,7 @@ function extraerSlidesYActiva(
             : [],
           config: normalizarConfig(s.config, sTipo),
           abierta: s.abierta !== false,
-          respuestas: Array.isArray(s.respuestas)
-            ? (s.respuestas as Respuesta[]).map((r) => ({
-                ...r,
-                slideId: r.slideId ?? sId,
-              }))
-            : [],
+          respuestas: clonarRespuestas(s.respuestas, sId),
           reseteadaEn:
             typeof s.reseteadaEn === "number" ? s.reseteadaEn : undefined,
         };
@@ -669,6 +694,94 @@ export async function agregarSlide(
   return armarSalaCompleta(codigoLimpio);
 }
 
+export async function editarSlideSala(
+  codigo: string,
+  indiceAEditar: number,
+  datos: {
+    tipo: TipoPregunta;
+    enunciado: string;
+    opciones: string[];
+    opcionesCorrectas: string[];
+    config: ConfigPregunta;
+  }
+): Promise<{ sala: Sala | null; errorMsg?: string }> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual) return { sala: null, errorMsg: "No se encontró la sala." };
+  if (indiceAEditar < 0 || indiceAEditar >= actual.slides.length) {
+    return { sala: actual, errorMsg: "Índice de pregunta fuera de rango." };
+  }
+
+  const { data: filaSala } = await supabase
+    .from("salas")
+    .select("pregunta")
+    .eq("codigo", codigoLimpio)
+    .maybeSingle();
+  const rawPregunta =
+    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
+  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
+
+  const tieneOpciones = datos.tipo === "opcion" || datos.tipo === "test";
+  const configNormalizada = normalizarConfig(datos.config, datos.tipo);
+
+  const slidesActualizados = actual.slides.map((s, idx) => {
+    const respuestasBase =
+      idx === actual.slideIndex && actual.respuestas.length > 0
+        ? actual.respuestas
+        : s.respuestas ?? [];
+    if (idx !== indiceAEditar) {
+      return { ...s, respuestas: respuestasBase };
+    }
+    return {
+      ...s,
+      tipo: datos.tipo,
+      enunciado: datos.enunciado.trim(),
+      opciones: tieneOpciones ? datos.opciones : [],
+      opcionesCorrectas: datos.tipo === "test" ? datos.opcionesCorrectas : [],
+      config: configNormalizada,
+      respuestas: respuestasBase,
+    };
+  });
+
+  const indiceActivo =
+    actual.slideIndex >= 0 && actual.slideIndex < slidesActualizados.length
+      ? actual.slideIndex
+      : 0;
+  const slideActiva = slidesActualizados[indiceActivo];
+
+  const preguntaActiva: PreguntaActiva = {
+    id: slideActiva.id,
+    tipo: slideActiva.tipo,
+    enunciado: slideActiva.enunciado,
+    opciones: slideActiva.opciones,
+    opcionesCorrectas: slideActiva.opcionesCorrectas ?? [],
+    config: normalizarConfig(slideActiva.config, slideActiva.tipo),
+    abierta: slideActiva.abierta,
+    reseteadaEn: slideActiva.reseteadaEn,
+  };
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        preguntaActiva,
+        slidesActualizados,
+        indiceActivo,
+        actual.historialPreguntas,
+        actual.esperandoQr,
+        conectadosMapa
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
+  if (error) {
+    return { sala: null, errorMsg: error.message };
+  }
+
+  const refrescada = await armarSalaCompleta(codigoLimpio);
+  return { sala: refrescada };
+}
+
 export async function seleccionarSlide(
   codigo: string,
   nuevoIndice: number
@@ -882,7 +995,6 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
   const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const marcaReseteo = Date.now();
-  await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
 
   const preguntaReabierta: PreguntaActiva | null = actual.pregunta
     ? { ...actual.pregunta, abierta: true, reseteadaEn: marcaReseteo }
