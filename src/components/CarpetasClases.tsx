@@ -34,7 +34,6 @@ export function CarpetasClases({
     setCreando(false);
   };
 
-  // Vista cuando ya entraste dentro de una carpeta
   if (carpetaAbierta) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-2xs">
@@ -64,7 +63,6 @@ export function CarpetasClases({
     );
   }
 
-  // Vista principal: carpetas como tarjetas visuales + botón Nueva carpeta
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
