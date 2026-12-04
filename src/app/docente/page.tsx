@@ -7,6 +7,10 @@ import { supabase } from "@/lib/supabase";
 import { CarpetasClases } from "@/components/CarpetasClases";
 import {
   agregarSlide,
+  alternarComentarioOcultoSala,
+  alternarPalabraOcultaSala,
+  alternarRevelarTestSala,
+  asegurarTokenControlSala,
   cerrarPregunta,
   conectarPresenciaSala,
   CONFIG_DEFECTO,
@@ -153,7 +157,7 @@ export default function DocentePage() {
   const [mensajeAuth, setMensajeAuth] = useState("");
   const [enviandoAuth, setEnviandoAuth] = useState(false);
 
-  // Historial y carpetas estilo Drive (sin carpeta "General")
+  // Historial y carpetas estilo Drive
   const [historial, setHistorial] = useState<Sala[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
   const [carpetasExtra, setCarpetasExtra] = useState<string[]>([]);
@@ -170,7 +174,7 @@ export default function DocentePage() {
   const [guardandoNombreCodigo, setGuardandoNombreCodigo] = useState<string | null>(null);
   const [avisoListaClases, setAvisoListaClases] = useState("");
 
-  // Clase activa, presentación y slides
+  // Clase activa, presentación, control remoto y slides
   const [sala, setSala] = useState<Sala | null>(null);
   const [conectadosVivo, setConectadosVivo] = useState<number>(0);
   const [modoPresentacion, setModoPresentacion] = useState(false);
@@ -196,6 +200,8 @@ export default function DocentePage() {
   const [avisoSala, setAvisoSala] = useState("");
   const [copiadoEnlace, setCopiadoEnlace] = useState(false);
   const [mostrarQrModal, setMostrarQrModal] = useState(false);
+  const [mostrarControlModal, setMostrarControlModal] = useState(false);
+  const [copiadoControl, setCopiadoControl] = useState(false);
   const [origen, setOrigen] = useState("");
 
   const presentacionRef = useRef<HTMLDivElement | null>(null);
@@ -224,7 +230,6 @@ export default function DocentePage() {
     };
   }, [detenerDictado]);
 
-  // Lista limpia de carpetas reales (sin "General")
   const carpetasDisponibles = useMemo(() => {
     const setCarpetas = new Set<string>();
     for (const c of carpetasExtra) {
@@ -253,7 +258,6 @@ export default function DocentePage() {
     return mapa;
   }, [carpetasDisponibles, historial]);
 
-  // Si hay carpeta abierta, muestra solo las de adentro; si no, muestra las clases sueltas
   const clasesVisibles = useMemo(() => {
     if (carpetaAbierta) {
       return historial.filter(
@@ -542,7 +546,17 @@ export default function DocentePage() {
     };
   }, [usuario]);
 
-  // Suscripción a cambios de respuestas y presencia en memoria
+  // Asegura token de control remoto para salas antiguas
+  useEffect(() => {
+    if (!sala?.codigo || sala.controlToken) return;
+    void asegurarTokenControlSala(sala.codigo).then((token) => {
+      if (token) {
+        setSala((prev) => (prev ? { ...prev, controlToken: token } : prev));
+      }
+    });
+  }, [sala?.codigo, sala?.controlToken]);
+
+  // Suscripción en tiempo real (incluye cambios desde el control remoto móvil)
   useEffect(() => {
     if (!sala?.codigo) {
       setConectadosVivo(0);
@@ -576,6 +590,10 @@ export default function DocentePage() {
         return;
       }
       setSala(salaActualizada);
+      setSlideVista(
+        salaActualizada.esperandoQr ? -1 : salaActualizada.slideIndex
+      );
+      setRevelarTest(Boolean(salaActualizada.pregunta?.revelarTest));
     });
 
     return () => {
@@ -585,7 +603,7 @@ export default function DocentePage() {
   }, [sala?.codigo]);
 
   useEffect(() => {
-    setRevelarTest(false);
+    setRevelarTest(Boolean(sala?.pregunta?.revelarTest));
     const guardada = (sala?.pregunta?.config as ConfigPregunta | undefined)?.modoMetricas;
     if (guardada === "ambos" || guardada === "conteo" || guardada === "porcentaje") {
       setModoMetricasVista(guardada);
@@ -602,6 +620,7 @@ export default function DocentePage() {
     sala?.pregunta?.id,
     sala?.pregunta?.tipo,
     sala?.pregunta?.config?.visualizacion,
+    sala?.pregunta?.revelarTest,
     sala?.slideIndex,
   ]);
 
@@ -629,6 +648,7 @@ export default function DocentePage() {
     setIndiceEditando(null);
     setAvisoSala("");
     setMostrarQrModal(false);
+    setMostrarControlModal(false);
     setModoPresentacion(true);
     setSlideVista(-1);
     bloqueoRealtimeHastaRef.current = Date.now() + 1800;
@@ -666,6 +686,7 @@ export default function DocentePage() {
     cancelarEdicionNombreClase();
     setIndiceEditando(null);
     setMostrarQrModal(false);
+    setMostrarControlModal(false);
     setModoPresentacion(false);
     setAvisoSala("");
     setSala(null);
@@ -731,7 +752,6 @@ export default function DocentePage() {
     if (!usuario || !tituloNuevaClase.trim()) return;
     setCreandoClase(true);
 
-    // Si estás dentro de una carpeta, se guarda allí; si estás fuera, queda como clase suelta
     const nueva = await crearSala(
       tituloNuevaClase.trim(),
       usuario.id,
@@ -773,6 +793,7 @@ export default function DocentePage() {
       const completa = await leerSala(codigo);
       if (completa) {
         setMostrarQrModal(false);
+        setMostrarControlModal(false);
         setModoPresentacion(false);
         setSlideVista(
           completa.slides.length > 0 ? Math.max(0, completa.slideIndex) : -1
@@ -800,6 +821,7 @@ export default function DocentePage() {
         bloqueoRealtimeHastaRef.current = Date.now() + 1800;
         const conQr = await establecerEstadoQrSala(codigo, true);
         setMostrarQrModal(false);
+        setMostrarControlModal(false);
         setSlideVista(-1);
         setModoPresentacion(true);
         setSala(conQr ?? { ...completa, esperandoQr: true });
@@ -815,6 +837,12 @@ export default function DocentePage() {
     return origen ? `${origen}${ruta}` : ruta;
   }, [sala, origen]);
 
+  const enlaceControlRemoto = useMemo(() => {
+    if (!sala || !sala.controlToken) return "";
+    const ruta = `/control?sala=${sala.codigo}&token=${sala.controlToken}`;
+    return origen ? `${origen}${ruta}` : ruta;
+  }, [sala, origen]);
+
   const copiarEnlaceEstudiante = useCallback(() => {
     if (!enlaceEstudiante || typeof navigator === "undefined") return;
     void navigator.clipboard?.writeText(enlaceEstudiante).then(() => {
@@ -823,12 +851,27 @@ export default function DocentePage() {
     });
   }, [enlaceEstudiante]);
 
+  const copiarEnlaceControl = useCallback(() => {
+    if (!enlaceControlRemoto || typeof navigator === "undefined") return;
+    void navigator.clipboard?.writeText(enlaceControlRemoto).then(() => {
+      setCopiadoControl(true);
+      window.setTimeout(() => setCopiadoControl(false), 1800);
+    });
+  }, [enlaceControlRemoto]);
+
   const qrUrl = useMemo(() => {
     if (!enlaceEstudiante) return "";
     return `https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&data=${encodeURIComponent(
       enlaceEstudiante
     )}`;
   }, [enlaceEstudiante]);
+
+  const qrControlUrl = useMemo(() => {
+    if (!enlaceControlRemoto) return "";
+    return `https://api.qrserver.com/v1/create-qr-code/?size=300x300&ecc=M&data=${encodeURIComponent(
+      enlaceControlRemoto
+    )}`;
+  }, [enlaceControlRemoto]);
 
   const agregarFilaEleccion = () => {
     setElecciones((prev) => [
@@ -996,6 +1039,9 @@ export default function DocentePage() {
             config: slideDestino.config ?? CONFIG_DEFECTO,
             abierta: slideDestino.abierta,
             reseteadaEn: slideDestino.reseteadaEn,
+            palabrasOcultas: slideDestino.palabrasOcultas ?? [],
+            comentariosOcultos: slideDestino.comentariosOcultos ?? [],
+            revelarTest: Boolean(slideDestino.revelarTest),
           },
           respuestas: slideDestino.respuestas ?? [],
         };
@@ -1018,6 +1064,7 @@ export default function DocentePage() {
       setIndiceEditando(null);
       setAvisoSala("");
       setMostrarQrModal(false);
+      setMostrarControlModal(false);
       setSlideVista(nuevoIndice);
       setModoPresentacion(true);
       cambiarSlideInstantaneo(nuevoIndice);
@@ -1079,6 +1126,9 @@ export default function DocentePage() {
                     config: activa.config ?? CONFIG_DEFECTO,
                     abierta: activa.abierta,
                     reseteadaEn: activa.reseteadaEn,
+                    palabrasOcultas: activa.palabrasOcultas ?? [],
+                    comentariosOcultos: activa.comentariosOcultos ?? [],
+                    revelarTest: Boolean(activa.revelarTest),
                   }
                 : null,
               respuestas: activa?.respuestas ?? [],
@@ -1136,6 +1186,10 @@ export default function DocentePage() {
           cancelarEdicionNombreClase();
           return;
         }
+        if (mostrarControlModal) {
+          setMostrarControlModal(false);
+          return;
+        }
         if (mostrarQrModal) {
           setMostrarQrModal(false);
           return;
@@ -1180,6 +1234,7 @@ export default function DocentePage() {
   }, [
     sala,
     editandoNombreCodigo,
+    mostrarControlModal,
     mostrarQrModal,
     indiceEditando,
     limpiarFormularioPregunta,
@@ -1226,6 +1281,26 @@ export default function DocentePage() {
     }
   };
 
+  const handleAlternarRevelar = async () => {
+    if (!sala) return;
+    const nuevoEstado = !revelarTest;
+    setRevelarTest(nuevoEstado);
+    const actualizada = await alternarRevelarTestSala(sala.codigo, nuevoEstado);
+    if (actualizada) setSala(actualizada);
+  };
+
+  const handleOcultarPalabra = async (clave: string) => {
+    if (!sala) return;
+    const actualizada = await alternarPalabraOcultaSala(sala.codigo, clave);
+    if (actualizada) setSala(actualizada);
+  };
+
+  const handleOcultarComentario = async (id: string) => {
+    if (!sala) return;
+    const actualizada = await alternarComentarioOcultoSala(sala.codigo, id);
+    if (actualizada) setSala(actualizada);
+  };
+
   const handleResetearRespuestas = async () => {
     if (!sala || reseteando) return;
     const confirmado = window.confirm(
@@ -1246,11 +1321,26 @@ export default function DocentePage() {
             respuestas: [],
             esperandoQr: false,
             pregunta: prev.pregunta
-              ? { ...prev.pregunta, abierta: true, reseteadaEn: marcaReseteo }
+              ? {
+                  ...prev.pregunta,
+                  abierta: true,
+                  reseteadaEn: marcaReseteo,
+                  palabrasOcultas: [],
+                  comentariosOcultos: [],
+                  revelarTest: false,
+                }
               : null,
             slides: prev.slides.map((s, idx) =>
               idx === prev.slideIndex
-                ? { ...s, abierta: true, respuestas: [], reseteadaEn: marcaReseteo }
+                ? {
+                    ...s,
+                    abierta: true,
+                    respuestas: [],
+                    reseteadaEn: marcaReseteo,
+                    palabrasOcultas: [],
+                    comentariosOcultos: [],
+                    revelarTest: false,
+                  }
                 : s
             ),
           }
@@ -1269,10 +1359,17 @@ export default function DocentePage() {
     }
   };
 
-  const { itemsEspiralNube, totalTerminosUnicosNube } = useMemo(() => {
+  // Nube de palabras filtrando términos ocultados por moderación
+  const { itemsEspiralNube, totalTerminosUnicosNube, ocultasNube } = useMemo(() => {
     if (!sala?.pregunta) {
-      return { itemsEspiralNube: [], totalTerminosUnicosNube: 0 };
+      return {
+        itemsEspiralNube: [],
+        totalTerminosUnicosNube: 0,
+        ocultasNube: [] as string[],
+      };
     }
+
+    const ocultasSet = new Set(sala.pregunta.palabrasOcultas ?? []);
 
     if (sala.pregunta.tipo === "nube") {
       const agrupados = new Map<string, { textoVisible: string; cantidad: number }>();
@@ -1282,6 +1379,7 @@ export default function DocentePage() {
         const visible = formatearEtiquetaNube(sala.respuestas[i].valor);
         if (!visible) continue;
         const claveNorm = visible.toLowerCase();
+        if (ocultasSet.has(claveNorm)) continue;
 
         const existente = agrupados.get(claveNorm);
         if (!existente) {
@@ -1292,10 +1390,16 @@ export default function DocentePage() {
         }
       }
 
-      const totalResp = sala.respuestas.length;
+      const totalRespVisibles = Array.from(agrupados.values()).reduce(
+        (acc, v) => acc + v.cantidad,
+        0
+      );
       const items = ordenReciente.slice(0, LIMITE_PALABRAS_NUBE).map((claveNorm, idx) => {
         const info = agrupados.get(claveNorm)!;
-        const pct = totalResp > 0 ? Math.round((info.cantidad / totalResp) * 100) : 0;
+        const pct =
+          totalRespVisibles > 0
+            ? Math.round((info.cantidad / totalRespVisibles) * 100)
+            : 0;
         return {
           clave: claveNorm,
           texto: info.textoVisible,
@@ -1308,6 +1412,7 @@ export default function DocentePage() {
       return {
         itemsEspiralNube: items,
         totalTerminosUnicosNube: ordenReciente.length,
+        ocultasNube: Array.from(ocultasSet),
       };
     }
 
@@ -1332,6 +1437,7 @@ export default function DocentePage() {
     return {
       itemsEspiralNube: items.slice(0, LIMITE_PALABRAS_NUBE),
       totalTerminosUnicosNube: items.length,
+      ocultasNube: [] as string[],
     };
   }, [sala]);
 
@@ -1361,7 +1467,11 @@ export default function DocentePage() {
 
   const comentariosRecibidos = useMemo(() => {
     if (!sala?.respuestas) return [];
-    return sala.respuestas.filter((r) => Boolean(r.comentario && r.comentario.trim()));
+    const ocultosSet = new Set(sala.pregunta?.comentariosOcultos ?? []);
+    return sala.respuestas.filter(
+      (r) =>
+        Boolean(r.comentario && r.comentario.trim()) && !ocultosSet.has(r.id)
+    );
   }, [sala]);
 
   const tieneClaveCorrecta =
@@ -1551,7 +1661,6 @@ export default function DocentePage() {
             </div>
           )}
 
-          {/* CARPETAS VISUALES */}
           <CarpetasClases
             carpetas={carpetasDisponibles}
             carpetaAbierta={carpetaAbierta}
@@ -1566,7 +1675,6 @@ export default function DocentePage() {
             }
           />
 
-          {/* FORMULARIO CREAR CLASE (SIN DESPLEGABLES ARTIFICIALES) */}
           <form
             onSubmit={handleCrearClase}
             className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 shadow-sm"
@@ -1593,7 +1701,6 @@ export default function DocentePage() {
             </button>
           </form>
 
-          {/* LISTA DE CLASES */}
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-visible">
             <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 rounded-t-2xl">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -2013,6 +2120,15 @@ export default function DocentePage() {
               {conectadosVivo} en vivo
             </span>
 
+            <button
+              type="button"
+              onClick={() => setMostrarControlModal(true)}
+              title="Vincular tu celular como control remoto"
+              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#14284b] text-xs font-bold transition whitespace-nowrap"
+            >
+              📱 Control
+            </button>
+
             {!esDiapositivaQr && (
               <button
                 type="button"
@@ -2373,7 +2489,7 @@ export default function DocentePage() {
                   {!esDiapositivaQr && tieneClaveCorrecta && (
                     <button
                       type="button"
-                      onClick={() => setRevelarTest((v) => !v)}
+                      onClick={() => void handleAlternarRevelar()}
                       className="px-2.5 py-1 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 transition"
                     >
                       {mostrarSolucionTest ? "Ocultar" : "Revelar"}
@@ -2508,112 +2624,150 @@ export default function DocentePage() {
                   </div>
 
                   {visualizacionActiva === "nube" ? (
-                    itemsEspiralNube.length === 0 ? (
-                      <div
-                        className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
-                          modoPresentacion
-                            ? "bg-white/60 min-h-[300px] p-10 text-base font-medium"
-                            : "bg-slate-50 p-7 text-xs"
-                        }`}
-                      >
-                        <span>Esperando respuestas de los estudiantes...</span>
-                      </div>
-                    ) : (
-                      <div
-                        className={`relative flex flex-col justify-between overflow-hidden ${
-                          modoPresentacion
-                            ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/80 to-amber-50/80 border border-white px-7 py-7 min-h-[340px] flex-1"
-                            : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
-                        }`}
-                      >
+                    <div className="space-y-2.5">
+                      {itemsEspiralNube.length === 0 ? (
                         <div
-                          className={`flex flex-wrap items-center justify-center content-center flex-1 ${
-                            modoPresentacion ? "gap-x-5 gap-y-3" : "gap-x-4 gap-y-2.5"
+                          className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
+                            modoPresentacion
+                              ? "bg-white/60 min-h-[300px] p-10 text-base font-medium"
+                              : "bg-slate-50 p-7 text-xs"
                           }`}
                         >
-                          {itemsEspiralNube.map((item, idx) => {
-                            const denom = Math.max(1, totalEspiral - 1);
-                            const factorRecencia = 1 - idx / denom;
-                            const colorPalabra =
-                              PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
-
-                            const escalaEspiral = Number(
-                              (0.58 + factorRecencia * 0.57).toFixed(2)
-                            );
-
-                            const tamanoPx = modoPresentacion
-                              ? Math.round(16 + factorRecencia * 24)
-                              : Math.round(12 + factorRecencia * 14);
-
-                            const angulo = idx * ANGULO_AUREO;
-                            const radioEspiral = (1 - factorRecencia * 0.7) * 14;
-                            const desplX = Number(
-                              (Math.cos(angulo) * radioEspiral).toFixed(1)
-                            );
-                            const desplY = Number(
-                              (Math.sin(angulo) * radioEspiral).toFixed(1)
-                            );
-                            const inclinacion = Number(
-                              (Math.sin(angulo) * 2.2).toFixed(1)
-                            );
-                            const opacidad = Number(
-                              (0.45 + factorRecencia * 0.55).toFixed(2)
-                            );
-
-                            const etiquetaCantidad =
-                              sala.pregunta?.tipo === "nube"
-                                ? `${item.cantidad} ${
-                                    item.cantidad === 1 ? "vez" : "veces"
-                                  }`
-                                : modoMetricasVista === "porcentaje"
-                                ? `${item.pct}%`
-                                : modoMetricasVista === "conteo"
-                                ? `${item.cantidad}`
-                                : `${item.pct}% · ${item.cantidad}`;
-
-                            return (
-                              <div
-                                key={item.clave}
-                                style={{
-                                  opacity: opacidad,
-                                  transform: `translate3d(${desplX}px, ${desplY}px, 0) scale(${escalaEspiral}) rotate(${inclinacion}deg)`,
-                                }}
-                                className="inline-flex flex-col items-center justify-center select-none transition-all duration-500 ease-out px-1.5 py-0.5"
-                              >
-                                <span
-                                  style={{
-                                    fontSize: `${tamanoPx}px`,
-                                    color: colorPalabra,
-                                    fontWeight: factorRecencia > 0.65 ? 900 : 700,
-                                  }}
-                                  className="leading-tight tracking-tight"
-                                >
-                                  {item.texto}
-                                </span>
-                                <span
-                                  style={{
-                                    backgroundColor: `${colorPalabra}14`,
-                                    color: colorPalabra,
-                                  }}
-                                  className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
-                                >
-                                  {etiquetaCantidad}
-                                </span>
-                              </div>
-                            );
-                          })}
+                          <span>Esperando respuestas de los estudiantes...</span>
                         </div>
+                      ) : (
+                        <div
+                          className={`relative flex flex-col justify-between overflow-hidden ${
+                            modoPresentacion
+                              ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/80 to-amber-50/80 border border-white px-7 py-7 min-h-[340px] flex-1"
+                              : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
+                          }`}
+                        >
+                          <div
+                            className={`flex flex-wrap items-center justify-center content-center flex-1 ${
+                              modoPresentacion ? "gap-x-5 gap-y-3" : "gap-x-4 gap-y-2.5"
+                            }`}
+                          >
+                            {itemsEspiralNube.map((item, idx) => {
+                              const denom = Math.max(1, totalEspiral - 1);
+                              const factorRecencia = 1 - idx / denom;
+                              const colorPalabra =
+                                PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
 
-                        {totalTerminosUnicosNube > LIMITE_PALABRAS_NUBE && (
-                          <div className="pt-3 text-center">
-                            <span className="inline-block text-[11px] font-semibold text-slate-500 bg-white/80 border border-slate-200/70 px-3 py-0.5 rounded-full tabular-nums">
-                              Mostrando las {LIMITE_PALABRAS_NUBE} más recientes de{" "}
-                              {totalTerminosUnicosNube} términos únicos
-                            </span>
+                              const escalaEspiral = Number(
+                                (0.58 + factorRecencia * 0.57).toFixed(2)
+                              );
+
+                              const tamanoPx = modoPresentacion
+                                ? Math.round(16 + factorRecencia * 24)
+                                : Math.round(12 + factorRecencia * 14);
+
+                              const angulo = idx * ANGULO_AUREO;
+                              const radioEspiral = (1 - factorRecencia * 0.7) * 14;
+                              const desplX = Number(
+                                (Math.cos(angulo) * radioEspiral).toFixed(1)
+                              );
+                              const desplY = Number(
+                                (Math.sin(angulo) * radioEspiral).toFixed(1)
+                              );
+                              const inclinacion = Number(
+                                (Math.sin(angulo) * 2.2).toFixed(1)
+                              );
+                              const opacidad = Number(
+                                (0.45 + factorRecencia * 0.55).toFixed(2)
+                              );
+
+                              const etiquetaCantidad =
+                                sala.pregunta?.tipo === "nube"
+                                  ? `${item.cantidad} ${
+                                      item.cantidad === 1 ? "vez" : "veces"
+                                    }`
+                                  : modoMetricasVista === "porcentaje"
+                                  ? `${item.pct}%`
+                                  : modoMetricasVista === "conteo"
+                                  ? `${item.cantidad}`
+                                  : `${item.pct}% · ${item.cantidad}`;
+
+                              const puedeModerarPalabra =
+                                !modoPresentacion && sala.pregunta?.tipo === "nube";
+
+                              return (
+                                <button
+                                  key={item.clave}
+                                  type="button"
+                                  disabled={!puedeModerarPalabra}
+                                  onClick={() =>
+                                    puedeModerarPalabra &&
+                                    void handleOcultarPalabra(item.clave)
+                                  }
+                                  title={
+                                    puedeModerarPalabra
+                                      ? "Clic para ocultar esta palabra"
+                                      : undefined
+                                  }
+                                  style={{
+                                    opacity: opacidad,
+                                    transform: `translate3d(${desplX}px, ${desplY}px, 0) scale(${escalaEspiral}) rotate(${inclinacion}deg)`,
+                                  }}
+                                  className={`inline-flex flex-col items-center justify-center select-none transition-all duration-500 ease-out px-1.5 py-0.5 rounded-xl ${
+                                    puedeModerarPalabra
+                                      ? "hover:bg-rose-50/90 hover:ring-1 hover:ring-rose-300 cursor-pointer"
+                                      : "cursor-default"
+                                  }`}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: `${tamanoPx}px`,
+                                      color: colorPalabra,
+                                      fontWeight: factorRecencia > 0.65 ? 900 : 700,
+                                    }}
+                                    className="leading-tight tracking-tight"
+                                  >
+                                    {item.texto}
+                                  </span>
+                                  <span
+                                    style={{
+                                      backgroundColor: `${colorPalabra}14`,
+                                      color: colorPalabra,
+                                    }}
+                                    className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
+                                  >
+                                    {etiquetaCantidad}
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        )}
-                      </div>
-                    )
+
+                          {totalTerminosUnicosNube > LIMITE_PALABRAS_NUBE && (
+                            <div className="pt-3 text-center">
+                              <span className="inline-block text-[11px] font-semibold text-slate-500 bg-white/80 border border-slate-200/70 px-3 py-0.5 rounded-full tabular-nums">
+                                Mostrando las {LIMITE_PALABRAS_NUBE} más recientes de{" "}
+                                {totalTerminosUnicosNube} términos únicos
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {!modoPresentacion && ocultasNube.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100/80 border border-slate-200 rounded-xl px-3 py-2">
+                          <span className="text-[11px] font-bold text-slate-500">
+                            Ocultas ({ocultasNube.length}) · Clic para restaurar:
+                          </span>
+                          {ocultasNube.map((palabra) => (
+                            <button
+                              key={palabra}
+                              type="button"
+                              onClick={() => void handleOcultarPalabra(palabra)}
+                              className="px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-slate-600 hover:text-emerald-700 hover:border-emerald-400 transition"
+                            >
+                              + {palabra}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   ) : visualizacionActiva === "donut" ? (
                     <div
                       className={
@@ -2833,14 +2987,26 @@ export default function DocentePage() {
                         {comentariosRecibidos.map((item) => (
                           <div
                             key={item.id}
-                            className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 space-y-0.5"
+                            className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-start justify-between gap-2"
                           >
-                            <p className="text-xs font-bold text-[#7a1c2e]">
-                              {limpiarTextoVisible(item.valor)}
-                            </p>
-                            <p className="text-xs text-slate-700 leading-relaxed">
-                              “{limpiarTextoVisible(item.comentario ?? "")}”
-                            </p>
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="text-xs font-bold text-[#7a1c2e]">
+                                {limpiarTextoVisible(item.valor)}
+                              </p>
+                              <p className="text-xs text-slate-700 leading-relaxed">
+                                “{limpiarTextoVisible(item.comentario ?? "")}”
+                              </p>
+                            </div>
+                            {!modoPresentacion && (
+                              <button
+                                type="button"
+                                onClick={() => void handleOcultarComentario(item.id)}
+                                title="Ocultar comentario"
+                                className="text-xs font-bold text-slate-400 hover:text-rose-600 px-1.5 py-0.5 rounded-md hover:bg-rose-50 shrink-0"
+                              >
+                                ✕
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -3437,6 +3603,7 @@ export default function DocentePage() {
         </div>
       </div>
 
+      {/* MODAL QR ESTUDIANTES */}
       {mostrarQrModal && (
         <div
           onClick={() => setMostrarQrModal(false)}
@@ -3490,6 +3657,68 @@ export default function DocentePage() {
                 {enlaceEstudiante}
               </Link>
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL QR CONTROL REMOTO PRIVADO (CELULAR DEL DOCENTE) */}
+      {mostrarControlModal && (
+        <div
+          onClick={() => setMostrarControlModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl border border-slate-200 shadow-xl max-w-sm w-full p-6 text-center space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#14284b]">
+                📱 Control remoto móvil
+              </span>
+              <button
+                type="button"
+                onClick={() => setMostrarControlModal(false)}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Escanea este QR con tu teléfono para pasar diapositivas, cerrar votaciones
+              y moderar palabras mientras caminas por el aula.
+            </p>
+
+            {qrControlUrl ? (
+              <div className="inline-flex items-center justify-center rounded-2xl border border-slate-200 p-3 bg-white mx-auto">
+                <img
+                  src={qrControlUrl}
+                  alt="QR Control Remoto"
+                  className="w-48 h-48 rounded-xl block"
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-8">Generando enlace seguro...</p>
+            )}
+
+            {enlaceControlRemoto && (
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={copiarEnlaceControl}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#14284b] transition"
+                >
+                  {copiadoControl ? "✓ Enlace copiado" : "Copiar enlace privado"}
+                </button>
+                <Link
+                  href={`/control?sala=${sala.codigo}&token=${sala.controlToken}`}
+                  target="_blank"
+                  className="px-3.5 py-2 rounded-xl bg-[#14284b] text-white text-xs font-bold hover:bg-[#0d1b33] transition"
+                >
+                  Abrir aquí ↗
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       )}
