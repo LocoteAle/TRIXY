@@ -4,10 +4,9 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
+  conectarPresenciaSala,
   enviarRespuesta,
   leerSala,
-  registrarPresenciaEstudiante,
-  salirDeSalaEstudiante,
   suscribirSala,
   type Sala,
 } from "@/lib/sala";
@@ -47,8 +46,6 @@ function evaluarAcierto(
     opcionesCorrectas.map((c) => c.trim().toLowerCase())
   );
 
-  // Si es selección múltiple y hay varias correctas, validamos coincidencia exacta;
-  // si marcó una sola, basta con que pertenezca al conjunto de correctas.
   if (elegidasNorm.length > 1) {
     return (
       elegidasNorm.length === correctasSet.size &&
@@ -117,9 +114,15 @@ function ContenidoEstudiante() {
       setCargando(false);
     };
 
-    void registrarPresenciaEstudiante(salaActiva, participanteId);
     void cargar(true);
 
+    // Presencia en memoria (no escribe en la tabla salas)
+    const desconectarPresencia = conectarPresenciaSala(
+      salaActiva,
+      participanteId
+    );
+
+    // Suscripción en tiempo real a cambios de pregunta/slide
     const desuscribir = suscribirSala(salaActiva, (actualizada) => {
       if (!cancelado && actualizada) {
         setSala(actualizada);
@@ -127,14 +130,32 @@ function ContenidoEstudiante() {
       }
     });
 
+    // Respaldo de sincronización suave (solo lectura)
     const intervalo = window.setInterval(() => {
-      void registrarPresenciaEstudiante(salaActiva, participanteId);
+      if (document.visibilityState === "visible") {
+        void cargar(false);
+      }
+    }, 3000);
+
+    // Sincronización inmediata al desbloquear el celular o volver a la pestaña
+    const alVolverVisible = () => {
+      if (document.visibilityState === "visible") {
+        void cargar(false);
+      }
+    };
+    const alEnfocar = () => {
       void cargar(false);
-    }, 1500);
+    };
+
+    document.addEventListener("visibilitychange", alVolverVisible);
+    window.addEventListener("focus", alEnfocar);
 
     return () => {
       cancelado = true;
       window.clearInterval(intervalo);
+      document.removeEventListener("visibilitychange", alVolverVisible);
+      window.removeEventListener("focus", alEnfocar);
+      desconectarPresencia();
       desuscribir();
     };
   }, [salaActiva]);
@@ -206,18 +227,12 @@ function ContenidoEstudiante() {
       setErrorSala(`No existe la sala "${limpio}". Revisa el código.`);
       return;
     }
-    const participanteId = obtenerParticipanteId();
-    await registrarPresenciaEstudiante(limpio, participanteId);
     setSalaActiva(limpio);
     setSala(datos);
     setCargando(false);
   };
 
   const handleCambiarSala = () => {
-    const participanteId = obtenerParticipanteId();
-    if (salaActiva) {
-      void salirDeSalaEstudiante(salaActiva, participanteId);
-    }
     setSalaActiva("");
     setSala(null);
     setCodigoInput("");
