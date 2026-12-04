@@ -79,7 +79,7 @@ export type Sala = {
 
 const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const SEPARADOR_COMENTARIO = " ||COMENTARIO|| ";
-export const CARPETA_DEFECTO = "General";
+export const CARPETA_DEFECTO = "";
 
 function generarCodigoAleatorio(longitud = 4): string {
   let codigo = "";
@@ -92,7 +92,8 @@ function generarCodigoAleatorio(longitud = 4): string {
 
 function normalizarCarpeta(raw: unknown): string {
   const txt = typeof raw === "string" ? raw.trim() : "";
-  return txt || CARPETA_DEFECTO;
+  if (!txt || txt.toLowerCase() === "general") return "";
+  return txt;
 }
 
 function normalizarConfig(
@@ -374,10 +375,6 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
   };
 }
 
-/**
- * Canal de presencia en memoria (Supabase Realtime Presence).
- * Evita escribir en la tabla `salas` cada segundo y elimina colisiones al cambiar de slide.
- */
 export function conectarPresenciaSala(
   codigo: string,
   participanteId: string | null,
@@ -575,24 +572,6 @@ export async function moverSalaACarpeta(
     .from("salas")
     .update({ carpeta: carpetaFinal })
     .eq("codigo", codigoLimpio);
-
-  return !error;
-}
-
-export async function renombrarCarpetaDocente(
-  docenteId: string,
-  carpetaActual: string,
-  carpetaNueva: string
-): Promise<boolean> {
-  const origen = normalizarCarpeta(carpetaActual);
-  const destino = normalizarCarpeta(carpetaNueva);
-  if (!docenteId || origen === destino) return true;
-
-  const { error } = await supabase
-    .from("salas")
-    .update({ carpeta: destino })
-    .eq("docente_id", docenteId)
-    .eq("carpeta", origen);
 
   return !error;
 }
