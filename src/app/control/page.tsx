@@ -1,6 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "next/navigation";
 import {
   alternarComentarioOcultoSala,
@@ -34,6 +41,9 @@ function ControlRemotoContenido() {
   const [cargando, setCargando] = useState(true);
   const [conectadosVivo, setConectadosVivo] = useState(0);
   const [ocupado, setOcupado] = useState(false);
+
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
 
   useEffect(() => {
     if (!codigoParam) {
@@ -79,7 +89,10 @@ function ControlRemotoContenido() {
   const palabrasAgrupadas = useMemo(() => {
     if (!sala?.pregunta || sala.pregunta.tipo !== "nube") return [];
     const ocultasSet = new Set(sala.pregunta.palabrasOcultas ?? []);
-    const mapa = new Map<string, { texto: string; cantidad: number; oculta: boolean }>();
+    const mapa = new Map<
+      string,
+      { texto: string; cantidad: number; oculta: boolean }
+    >();
 
     for (let i = sala.respuestas.length - 1; i >= 0; i--) {
       const limpio = limpiarTextoVisible(sala.respuestas[i].valor)
@@ -140,9 +153,9 @@ function ControlRemotoContenido() {
 
   const irAnterior = useCallback(async () => {
     if (!sala || ocupado) return;
+    if (sala.esperandoQr) return;
     setOcupado(true);
     try {
-      if (sala.esperandoQr) return;
       if (sala.slideIndex <= 0) {
         const res = await establecerEstadoQrSala(sala.codigo, true);
         if (res) setSala(res);
@@ -207,9 +220,36 @@ function ControlRemotoContenido() {
     }
   }, [sala, ocupado]);
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.targetTouches[0];
+    if (!t) return;
+    touchStartX.current = t.clientX;
+    touchStartY.current = t.clientY;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+
+    const deltaX = touchStartX.current - t.clientX;
+    const deltaY = touchStartY.current - t.clientY;
+
+    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 48) {
+      if (deltaX > 0) {
+        void irSiguiente();
+      } else {
+        void irAnterior();
+      }
+    }
+
+    touchStartX.current = null;
+    touchStartY.current = null;
+  };
+
   if (cargando) {
     return (
-      <main className="min-h-screen bg-[#0f172a] text-white flex items-center justify-center p-6">
+      <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center p-6">
         <p className="text-sm font-semibold text-slate-300">
           Conectando control remoto...
         </p>
@@ -219,14 +259,14 @@ function ControlRemotoContenido() {
 
   if (!codigoParam || !sala || !autorizado) {
     return (
-      <main className="min-h-screen bg-[#0f172a] text-white flex items-center justify-center p-6">
+      <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center p-6">
         <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-3xl p-6 text-center space-y-3">
           <span className="inline-block px-3 py-1 rounded-full bg-rose-500/15 text-rose-400 text-xs font-extrabold uppercase tracking-wider">
             Acceso restringido
           </span>
           <h1 className="text-lg font-extrabold">Control remoto no válido</h1>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Escanea el código QR de <strong>Control remoto</strong> desde la pantalla
+            Escanea el código QR de <strong>Control</strong> desde la pantalla
             docente de tu computadora para vincular tu teléfono.
           </p>
         </div>
@@ -244,198 +284,223 @@ function ControlRemotoContenido() {
   const totalVotos = conteoOpciones.reduce((a, b) => a + b.votos, 0);
 
   return (
-    <main className="min-h-screen bg-[#0f172a] text-white flex flex-col justify-between p-4 pb-6 select-none">
-      {/* CABECERA COMPACTA */}
-      <header className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-black tracking-widest uppercase px-2 py-0.5 rounded-md bg-[#7a1c2e] text-white">
-              {sala.codigo}
-            </span>
-            <span className="text-xs font-bold text-slate-300 truncate">
+    <main className="h-[100dvh] w-full overflow-hidden bg-gradient-to-b from-[#0b1120] via-[#0f172a] to-[#090e1a] text-white flex flex-col justify-between px-3.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none">
+      {/* CABECERA CON LOGO TRIXY MENTOR */}
+      <header className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/90 rounded-2xl px-3.5 py-2.5 shrink-0 shadow-sm">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center p-1 shrink-0 shadow-2xs">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY MENTOR"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-black tracking-widest uppercase px-1.5 py-0.5 rounded-md bg-[#7a1c2e] text-white">
+                {sala.codigo}
+              </span>
+              <span className="text-[11px] font-extrabold tracking-wide text-slate-400 uppercase">
+                TRIXY
+              </span>
+            </div>
+            <p className="text-xs font-bold text-slate-200 truncate mt-0.5">
               {limpiarTextoVisible(sala.titulo)}
-            </span>
+            </p>
           </div>
         </div>
 
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold shrink-0">
           <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          {conectadosVivo}
+          <span>{conectadosVivo}</span>
         </div>
       </header>
 
-      {/* CUERPO CENTRAL: ESTADO + RESULTADOS + MODERACIÓN */}
-      <section className="flex-1 my-4 space-y-4 overflow-y-auto">
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">
-              {esQr
-                ? "Pantalla QR de ingreso"
-                : totalSlides > 0
-                ? `Pregunta ${indiceActual + 1} de ${totalSlides}`
-                : "Sin preguntas"}
-            </span>
-
-            {!esQr && sala.pregunta && (
-              <span
-                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                  sala.pregunta.abierta
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-slate-800 text-slate-400"
-                }`}
-              >
-                {sala.pregunta.abierta ? "En vivo" : "Cerrada"} ·{" "}
-                {sala.respuestas.length} resp.
+      {/* ÁREA CENTRAL DESLIZABLE (GESTOS IZQUIERDA / DERECHA) */}
+      <section
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="flex-1 min-h-0 my-2.5 flex flex-col gap-2.5 touch-pan-y"
+      >
+        <div className="flex-1 min-h-0 bg-slate-900/95 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between overflow-y-auto shadow-md">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">
+                {esQr
+                  ? "QR de ingreso"
+                  : totalSlides > 0
+                  ? `Pregunta ${indiceActual + 1} de ${totalSlides}`
+                  : "Sin preguntas"}
               </span>
-            )}
-          </div>
 
-          {esQr ? (
-            <div className="py-6 text-center space-y-1.5">
-              <p className="text-base font-extrabold text-white">
-                Mostrando QR en el proyector
-              </p>
-              <p className="text-xs text-slate-400">
-                Pulsa <strong>Siguiente →</strong> cuando quieras pasar a la
-                primera pregunta.
-              </p>
-            </div>
-          ) : !sala.pregunta ? (
-            <p className="text-xs text-slate-400 py-4 text-center">
-              Esta clase aún no tiene preguntas creadas.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              <h1 className="text-base font-extrabold text-white leading-snug">
-                {limpiarTextoVisible(sala.pregunta.enunciado)}
-              </h1>
-
-              {/* VISTA RÁPIDA DE BARRAS / TEST */}
-              {sala.pregunta.tipo !== "nube" && (
-                <div className="space-y-2 pt-1">
-                  {conteoOpciones.map((op) => {
-                    const pct =
-                      totalVotos > 0 ? Math.round((op.votos / totalVotos) * 100) : 0;
-                    const resaltar =
-                      Boolean(sala.pregunta?.revelarTest) && op.esCorrecta;
-                    return (
-                      <div
-                        key={op.opcion}
-                        className={`rounded-xl border px-3 py-2 space-y-1 ${
-                          resaltar
-                            ? "border-emerald-500 bg-emerald-500/15"
-                            : "border-slate-800 bg-slate-950/60"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-bold text-slate-200 truncate">
-                            {resaltar ? "✓ " : ""}
-                            {op.opcion}
-                          </span>
-                          <span className="font-black text-white tabular-nums shrink-0">
-                            {pct}% ({op.votos})
-                          </span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            style={{ width: `${pct}%` }}
-                            className={`h-full rounded-full ${
-                              resaltar ? "bg-emerald-400" : "bg-[#e11d48]"
-                            }`}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+              {!esQr && sala.pregunta && (
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                    sala.pregunta.abierta
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {sala.pregunta.abierta ? "En vivo" : "Cerrada"} ·{" "}
+                  {sala.respuestas.length} resp.
+                </span>
               )}
+            </div>
 
-              {/* MODERACIÓN EN VIVO DE NUBE DE PALABRAS */}
-              {sala.pregunta.tipo === "nube" && (
-                <div className="space-y-2 pt-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Toca una palabra para ocultarla en vivo
-                    </span>
-                  </div>
+            {esQr ? (
+              <div className="py-8 text-center space-y-2">
+                <div className="w-12 h-12 rounded-2xl bg-[#7a1c2e]/20 border border-[#7a1c2e]/40 text-rose-300 flex items-center justify-center mx-auto text-xl font-black">
+                  QR
+                </div>
+                <p className="text-base font-extrabold text-white">
+                  Proyectando código de ingreso
+                </p>
+                <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
+                  Desliza hacia la izquierda o pulsa{" "}
+                  <strong className="text-white">Iniciar →</strong> para lanzar
+                  la primera pregunta.
+                </p>
+              </div>
+            ) : !sala.pregunta ? (
+              <p className="text-xs text-slate-400 py-8 text-center">
+                Esta clase aún no tiene preguntas creadas.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <h1 className="text-[15px] font-extrabold text-white leading-snug">
+                  {limpiarTextoVisible(sala.pregunta.enunciado)}
+                </h1>
 
-                  {palabrasAgrupadas.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-3 text-center">
-                      Esperando palabras de los estudiantes...
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {palabrasAgrupadas.map((p) => (
-                        <button
-                          key={p.clave}
-                          type="button"
-                          onClick={() =>
-                            void alternarPalabraOcultaSala(sala.codigo, p.clave).then(
-                              (res) => res && setSala(res)
-                            )
-                          }
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-                            p.oculta
-                              ? "bg-rose-950/50 border-rose-800/70 text-rose-300 line-through opacity-75"
-                              : "bg-slate-800 border-slate-700 text-white active:scale-95"
+                {sala.pregunta.tipo !== "nube" && (
+                  <div className="space-y-1.5">
+                    {conteoOpciones.map((op) => {
+                      const pct =
+                        totalVotos > 0
+                          ? Math.round((op.votos / totalVotos) * 100)
+                          : 0;
+                      const resaltar =
+                        Boolean(sala.pregunta?.revelarTest) && op.esCorrecta;
+                      return (
+                        <div
+                          key={op.opcion}
+                          className={`rounded-xl border px-3 py-2 space-y-1 ${
+                            resaltar
+                              ? "border-emerald-500 bg-emerald-500/15"
+                              : "border-slate-800 bg-slate-950/70"
                           }`}
                         >
-                          <span>{p.texto}</span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/30">
-                            {p.cantidad}
-                          </span>
-                          <span className="text-[10px]">
-                            {p.oculta ? "👁️‍🗨️" : "✕"}
-                          </span>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-slate-200 truncate">
+                              {resaltar ? "✓ " : ""}
+                              {op.opcion}
+                            </span>
+                            <span className="font-black text-white tabular-nums shrink-0">
+                              {pct}% ({op.votos})
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                            <div
+                              style={{ width: `${pct}%` }}
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                resaltar ? "bg-emerald-400" : "bg-[#e11d48]"
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {sala.pregunta.tipo === "nube" && (
+                  <div className="space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Toca una palabra para ocultarla en vivo
+                    </span>
+
+                    {palabrasAgrupadas.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">
+                        Esperando palabras de los estudiantes...
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {palabrasAgrupadas.map((p) => (
+                          <button
+                            key={p.clave}
+                            type="button"
+                            onClick={() =>
+                              void alternarPalabraOcultaSala(
+                                sala.codigo,
+                                p.clave
+                              ).then((res) => res && setSala(res))
+                            }
+                            className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
+                              p.oculta
+                                ? "bg-rose-950/50 border-rose-800/70 text-rose-300 line-through opacity-75"
+                                : "bg-slate-800/90 border-slate-700 text-white active:scale-95"
+                            }`}
+                          >
+                            <span>{p.texto}</span>
+                            <span className="text-[10px] px-1.5 rounded-full bg-black/30">
+                              {p.cantidad}
+                            </span>
+                            <span className="text-[10px]">
+                              {p.oculta ? "👁️‍🗨️" : "✕"}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {comentarios.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Comentarios ({comentarios.length}) · Toca para ocultar
+                    </span>
+                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                      {comentarios.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            void alternarComentarioOcultoSala(
+                              sala.codigo,
+                              c.id
+                            ).then((res) => res && setSala(res))
+                          }
+                          className={`w-full text-left px-2.5 py-1.5 rounded-xl border text-xs transition ${
+                            c.oculto
+                              ? "bg-rose-950/40 border-rose-800/60 text-rose-300 line-through opacity-70"
+                              : "bg-slate-950/70 border-slate-800 text-slate-200"
+                          }`}
+                        >
+                          “{limpiarTextoVisible(c.comentario ?? "")}”
                         </button>
                       ))}
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* MODERACIÓN EN VIVO DE COMENTARIOS */}
-              {comentarios.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-800">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Comentarios ({comentarios.length}) · Toca para ocultar
-                  </span>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {comentarios.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() =>
-                          void alternarComentarioOcultoSala(sala.codigo, c.id).then(
-                            (res) => res && setSala(res)
-                          )
-                        }
-                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs transition ${
-                          c.oculto
-                            ? "bg-rose-950/40 border-rose-800/60 text-rose-300 line-through opacity-70"
-                            : "bg-slate-950/70 border-slate-800 text-slate-200"
-                        }`}
-                      >
-                        “{limpiarTextoVisible(c.comentario ?? "")}”
-                      </button>
-                    ))}
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
+          </div>
+
+          <p className="text-[10px] text-slate-500 text-center pt-2 shrink-0">
+            ⇄ Desliza izquierda o derecha para cambiar diapositiva
+          </p>
         </div>
 
-        {/* ACCIONES RÁPIDAS DE DIAPOSITIVA */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* ACCIONES SECUNDARIAS COMPACTAS */}
+        <div className="grid grid-cols-2 gap-2 shrink-0">
           <button
             type="button"
             disabled={ocupado}
             onClick={() => void alternarQr()}
-            className={`py-3 px-3 rounded-2xl border text-xs font-extrabold transition ${
+            className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
               esQr
-                ? "bg-amber-500 text-slate-950 border-amber-400"
-                : "bg-slate-900 border-slate-800 text-slate-200 active:bg-slate-800"
+                ? "bg-amber-400 text-slate-950 border-amber-300"
+                : "bg-slate-900/90 border-slate-800 text-slate-200 active:bg-slate-800"
             }`}
           >
             {esQr ? "Ocultar QR" : "Mostrar QR"}
@@ -446,7 +511,7 @@ function ControlRemotoContenido() {
               type="button"
               disabled={ocupado}
               onClick={() => void handleCerrarVotacion()}
-              className="py-3 px-3 rounded-2xl bg-rose-600/20 border border-rose-500/40 text-rose-300 text-xs font-extrabold active:bg-rose-600/30 transition"
+              className="py-2.5 px-3 rounded-xl bg-rose-600/20 border border-rose-500/40 text-rose-300 text-xs font-extrabold active:bg-rose-600/30 transition"
             >
               Cerrar votación
             </button>
@@ -455,38 +520,62 @@ function ControlRemotoContenido() {
               type="button"
               disabled={ocupado}
               onClick={() => void handleRevelarTest()}
-              className={`py-3 px-3 rounded-2xl border text-xs font-extrabold transition ${
+              className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
                 sala.pregunta?.revelarTest
-                  ? "bg-emerald-500 text-slate-950 border-emerald-400"
-                  : "bg-slate-900 border-slate-800 text-emerald-300"
+                  ? "bg-emerald-400 text-slate-950 border-emerald-300"
+                  : "bg-slate-900/90 border-slate-800 text-emerald-300"
               }`}
             >
-              {sala.pregunta?.revelarTest ? "Ocultar respuesta" : "Revelar respuesta"}
+              {sala.pregunta?.revelarTest
+                ? "Ocultar respuesta"
+                : "Revelar respuesta"}
             </button>
           ) : (
-            <div className="py-3 px-3 rounded-2xl bg-slate-900/50 border border-slate-800/60 text-center text-[11px] font-semibold text-slate-500 flex items-center justify-center">
+            <div className="py-2.5 px-3 rounded-xl bg-slate-900/50 border border-slate-800/60 text-center text-[11px] font-semibold text-slate-500 flex items-center justify-center">
               Votación cerrada
             </div>
           )}
         </div>
       </section>
 
-      {/* BOTONERA PRINCIPAL DE NAVEGACIÓN (PULGARES) */}
-      <footer className="grid grid-cols-2 gap-3 pt-1">
+      {/* DOCK INFERIOR FIJO: ANTERIOR · INDICADOR · SIGUIENTE */}
+      <footer className="bg-slate-900/95 border border-slate-800 rounded-2xl p-1.5 flex items-center justify-between gap-2 shrink-0 shadow-lg">
         <button
           type="button"
           disabled={!puedeAnterior || ocupado}
           onClick={() => void irAnterior()}
-          className="py-4 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] disabled:opacity-35 text-white font-extrabold text-base transition"
+          className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.97] disabled:opacity-30 text-white font-extrabold text-xs transition shrink-0"
         >
           ← Anterior
         </button>
+
+        <div className="flex items-center justify-center gap-1.5 overflow-hidden px-1">
+          {totalSlides > 0 && totalSlides <= 8 ? (
+            sala.slides.map((s, idx) => {
+              const activo = !esQr && idx === indiceActual;
+              return (
+                <span
+                  key={s.id}
+                  className={`h-1.5 rounded-full transition-all ${
+                    activo
+                      ? "w-4 bg-[#e11d48]"
+                      : "w-1.5 bg-slate-700"
+                  }`}
+                />
+              );
+            })
+          ) : (
+            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+              {esQr ? "QR" : `${indiceActual + 1} / ${totalSlides}`}
+            </span>
+          )}
+        </div>
 
         <button
           type="button"
           disabled={!puedeSiguiente || ocupado}
           onClick={() => void irSiguiente()}
-          className="py-4 px-4 rounded-2xl bg-[#7a1c2e] hover:bg-[#912237] active:scale-[0.98] disabled:opacity-35 text-white font-extrabold text-base transition shadow-lg shadow-[#7a1c2e]/30"
+          className="px-4 py-2.5 rounded-xl bg-[#7a1c2e] hover:bg-[#912237] active:scale-[0.97] disabled:opacity-30 text-white font-extrabold text-xs transition shadow-md shadow-[#7a1c2e]/30 shrink-0"
         >
           {esQr ? "Iniciar →" : "Siguiente →"}
         </button>
@@ -499,7 +588,7 @@ export default function ControlRemotoPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#0f172a] text-white flex items-center justify-center">
+        <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center">
           Cargando control...
         </main>
       }
