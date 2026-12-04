@@ -4,9 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { CarpetasClases } from "@/components/CarpetasClases";
 import {
   agregarSlide,
+  CARPETA_DEFECTO,
   cerrarPregunta,
+  conectarPresenciaSala,
   CONFIG_DEFECTO,
   crearSala,
   editarSlideSala,
@@ -15,6 +18,7 @@ import {
   establecerEstadoQrSala,
   leerSala,
   listarSalasDocente,
+  moverSalaACarpeta,
   reordenarSlides,
   resetearRespuestas,
   seleccionarSlide,
@@ -136,28 +140,7 @@ async function persistirTituloSalaEnSupabase(
     .update({ titulo: nuevoTitulo })
     .eq("codigo", codigo);
 
-  if (!resDirecta.error) return true;
-
-  const lectura = await supabase
-    .from("salas")
-    .select("*")
-    .eq("codigo", codigo)
-    .maybeSingle();
-
-  if (lectura.error || !lectura.data) return false;
-
-  const fila = lectura.data as Record<string, unknown>;
-  if (fila.data && typeof fila.data === "object" && !Array.isArray(fila.data)) {
-    const resData = await supabase
-      .from("salas")
-      .update({
-        data: { ...(fila.data as Record<string, unknown>), titulo: nuevoTitulo },
-      })
-      .eq("codigo", codigo);
-    if (!resData.error) return true;
-  }
-
-  return false;
+  return !resDirecta.error;
 }
 
 export default function DocentePage() {
@@ -171,15 +154,18 @@ export default function DocentePage() {
   const [mensajeAuth, setMensajeAuth] = useState("");
   const [enviandoAuth, setEnviandoAuth] = useState(false);
 
-  // Historial de clases
+  // Historial y carpetas
   const [historial, setHistorial] = useState<Sala[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
+  const [carpetasExtra, setCarpetasExtra] = useState<string[]>([]);
+  const [carpetaFiltro, setCarpetaFiltro] = useState<string>("TODAS");
+  const [carpetaNuevaClase, setCarpetaNuevaClase] = useState<string>(CARPETA_DEFECTO);
   const [tituloNuevaClase, setTituloNuevaClase] = useState("");
   const [creandoClase, setCreandoClase] = useState(false);
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
   const [abriendoCodigo, setAbriendoCodigo] = useState<string | null>(null);
 
-  // Edición rápida del nombre (en lista de clases y dentro de la clase)
+  // Edición rápida del nombre
   const [editandoNombreCodigo, setEditandoNombreCodigo] = useState<string | null>(null);
   const [borradorNombreClase, setBorradorNombreClase] = useState("");
   const [guardandoNombreCodigo, setGuardandoNombreCodigo] = useState<string | null>(null);
@@ -187,6 +173,7 @@ export default function DocentePage() {
 
   // Clase activa, presentación y slides
   const [sala, setSala] = useState<Sala | null>(null);
+  const [conectadosVivo, setConectadosVivo] = useState<number>(0);
   const [modoPresentacion, setModoPresentacion] = useState(false);
   const [slideVista, setSlideVista] = useState<number>(-1);
   const [indiceEditando, setIndiceEditando] = useState<number | null>(null);
@@ -237,6 +224,62 @@ export default function DocentePage() {
       detenerDictado();
     };
   }, [detenerDictado]);
+
+  // Lista unificada de carpetas disponibles
+  const carpetasDisponibles = useMemo(() => {
+    const setCarpetas = new Set<string>([CARPETA_DEFECTO]);
+    for (const c of carpetasExtra) {
+      if (c.trim()) setCarpetas.add(c.trim());
+    }
+    for (const item of historial) {
+      if (item.carpeta?.trim()) setCarpetas.add(item.carpeta.trim());
+    }
+    return Array.from(setCarpetas);
+  }, [carpetasExtra, historial]);
+
+  const conteoPorCarpeta = useMemo(() => {
+    const mapa: Record<string, number> = {};
+    for (const c of carpetasDisponibles) mapa[c] = 0;
+    for (const item of historial) {
+      const carp = item.carpeta || CARPETA_DEFECTO;
+      mapa[carp] = (mapa[carp] ?? 0) + 1;
+    }
+    return mapa;
+  }, [carpetasDisponibles, historial]);
+
+  const historialFiltrado = useMemo(() => {
+    if (carpetaFiltro === "TODAS") return historial;
+    return historial.filter(
+      (item) => (item.carpeta || CARPETA_DEFECTO) === carpetaFiltro
+    );
+  }, [historial, carpetaFiltro]);
+
+  const handleCrearCarpeta = (nombre: string) => {
+    const limpio = nombre.trim();
+    if (!limpio) return;
+    setCarpetasExtra((prev) => (prev.includes(limpio) ? prev : [...prev, limpio]));
+    setCarpetaFiltro(limpio);
+    setCarpetaNuevaClase(limpio);
+  };
+
+  const handleSeleccionarFiltroCarpeta = (carpeta: string) => {
+    setCarpetaFiltro(carpeta);
+    if (carpeta !== "TODAS") {
+      setCarpetaNuevaClase(carpeta);
+    }
+  };
+
+  const handleMoverClaseCarpeta = async (codigo: string, nuevaCarpeta: string) => {
+    setHistorial((prev) =>
+      prev.map((item) =>
+        item.codigo === codigo ? { ...item, carpeta: nuevaCarpeta } : item
+      )
+    );
+    const ok = await moverSalaACarpeta(codigo, nuevaCarpeta);
+    if (!ok) {
+      setAvisoListaClases("No se pudo mover la clase de carpeta en Supabase.");
+    }
+  };
 
   const iniciarEdicionNombreClase = (codigo: string, tituloActual: string) => {
     setAvisoListaClases("");
@@ -495,8 +538,21 @@ export default function DocentePage() {
     };
   }, [usuario]);
 
+  // Suscripción a cambios de respuestas y presencia en memoria
   useEffect(() => {
-    if (!sala?.codigo) return;
+    if (!sala?.codigo) {
+      setConectadosVivo(0);
+      return;
+    }
+
+    const desconectarPresencia = conectarPresenciaSala(
+      sala.codigo,
+      null,
+      (total) => {
+        setConectadosVivo(total);
+      }
+    );
+
     const desuscribir = suscribirSala(sala.codigo, (salaActualizada) => {
       if (!salaActualizada) return;
       if (Date.now() < bloqueoRealtimeHastaRef.current) {
@@ -505,7 +561,6 @@ export default function DocentePage() {
             ? {
                 ...prev,
                 respuestas: salaActualizada.respuestas,
-                participantesConectados: salaActualizada.participantesConectados,
                 slides: prev.slides.map((s, idx) =>
                   idx === prev.slideIndex
                     ? { ...s, respuestas: salaActualizada.respuestas }
@@ -518,7 +573,11 @@ export default function DocentePage() {
       }
       setSala(salaActualizada);
     });
-    return () => desuscribir();
+
+    return () => {
+      desconectarPresencia();
+      desuscribir();
+    };
   }, [sala?.codigo]);
 
   useEffect(() => {
@@ -668,7 +727,15 @@ export default function DocentePage() {
     if (!usuario || !tituloNuevaClase.trim()) return;
     setCreandoClase(true);
 
-    const nueva = await crearSala(tituloNuevaClase.trim(), usuario.id);
+    const carpetaDestino =
+      carpetaNuevaClase.trim() ||
+      (carpetaFiltro !== "TODAS" ? carpetaFiltro : CARPETA_DEFECTO);
+
+    const nueva = await crearSala(
+      tituloNuevaClase.trim(),
+      usuario.id,
+      carpetaDestino
+    );
     setHistorial((prev) => [nueva, ...prev]);
     setTituloNuevaClase("");
     setCreandoClase(false);
@@ -1436,7 +1503,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 2: HISTORIAL ENLISTADO DE CLASES
+  // VISTA 2: HISTORIAL ENLISTADO DE CLASES CON CARPETAS
   if (!sala) {
     return (
       <main className="min-h-screen bg-slate-50/60 text-[#14284b] flex flex-col justify-between">
@@ -1466,14 +1533,14 @@ export default function DocentePage() {
           </div>
         </header>
 
-        <section className="w-full max-w-6xl mx-auto px-6 py-8 flex-1 space-y-6">
+        <section className="w-full max-w-6xl mx-auto px-6 py-8 flex-1 space-y-5">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
               Mis clases
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Usa el ícono de lápiz junto al nombre para renombrar, <strong>Editar</strong> para
-              armar o borrar preguntas, o <strong>Comenzar clase</strong> para proyectar.
+              Organiza tus clases por materia o universidad en carpetas, edita tus preguntas o
+              proyecta en vivo.
             </p>
           </div>
 
@@ -1483,6 +1550,17 @@ export default function DocentePage() {
             </div>
           )}
 
+          {/* BARRA DE CARPETAS */}
+          <CarpetasClases
+            carpetas={carpetasDisponibles}
+            carpetaActiva={carpetaFiltro}
+            conteoPorCarpeta={conteoPorCarpeta}
+            totalClases={historial.length}
+            onSeleccionarCarpeta={handleSeleccionarFiltroCarpeta}
+            onCrearCarpeta={handleCrearCarpeta}
+          />
+
+          {/* FORMULARIO CREAR CLASE CON SELECTOR DE CARPETA */}
           <form
             onSubmit={handleCrearClase}
             className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 shadow-sm"
@@ -1495,6 +1573,20 @@ export default function DocentePage() {
               placeholder="Nombre de la clase (ej. Psicología Médica - Semana 4)"
               className="flex-1 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-sm focus:bg-white focus:outline-none focus:border-[#7a1c2e]"
             />
+
+            <select
+              value={carpetaNuevaClase}
+              onChange={(e) => setCarpetaNuevaClase(e.target.value)}
+              aria-label="Carpeta para la nueva clase"
+              className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-[#14284b] focus:bg-white focus:outline-none focus:border-[#7a1c2e]"
+            >
+              {carpetasDisponibles.map((c) => (
+                <option key={c} value={c}>
+                  📁 {c}
+                </option>
+              ))}
+            </select>
+
             <button
               type="submit"
               disabled={creandoClase}
@@ -1507,19 +1599,23 @@ export default function DocentePage() {
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Clases guardadas ({historial.length})
+                {carpetaFiltro === "TODAS"
+                  ? `Todas las clases (${historialFiltrado.length})`
+                  : `Carpeta: ${carpetaFiltro} (${historialFiltrado.length})`}
               </h2>
             </div>
 
             {cargandoHistorial ? (
               <p className="text-sm text-slate-500 p-6">Cargando tus clases...</p>
-            ) : historial.length === 0 ? (
+            ) : historialFiltrado.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
-                Aún no tienes clases guardadas. Crea tu primera clase arriba para comenzar.
+                {historial.length === 0
+                  ? "Aún no tienes clases guardadas. Crea tu primera clase arriba para comenzar."
+                  : `No hay clases en la carpeta "${carpetaFiltro}". Crea una arriba o mueve una existente aquí.`}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {historial.map((item) => {
+                {historialFiltrado.map((item) => {
                   const cargandoEsta = abriendoCodigo === item.codigo;
                   const editandoNombre = editandoNombreCodigo === item.codigo;
                   const guardandoNombre = guardandoNombreCodigo === item.codigo;
@@ -1591,11 +1687,29 @@ export default function DocentePage() {
                             </div>
                           )}
 
-                          <p className="text-xs text-slate-500 mt-0.5 pl-0.5">
-                            {item.slides.length}{" "}
-                            {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
-                            {new Date(item.creadaEn).toLocaleDateString()}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 mt-1 pl-0.5">
+                            <span className="text-xs text-slate-500">
+                              {item.slides.length}{" "}
+                              {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
+                              {new Date(item.creadaEn).toLocaleDateString()}
+                            </span>
+
+                            <select
+                              value={item.carpeta || CARPETA_DEFECTO}
+                              onChange={(e) =>
+                                void handleMoverClaseCarpeta(item.codigo, e.target.value)
+                              }
+                              title="Mover clase a otra carpeta"
+                              aria-label="Mover clase a carpeta"
+                              className="text-[11px] font-bold text-[#7a1c2e] bg-[#7a1c2e]/8 border border-[#7a1c2e]/15 rounded-lg px-2 py-0.5 cursor-pointer focus:outline-none"
+                            >
+                              {carpetasDisponibles.map((c) => (
+                                <option key={c} value={c}>
+                                  📁 {c}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
                       </div>
 
@@ -1734,7 +1848,6 @@ export default function DocentePage() {
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
-      {/* DECORACIÓN SUAVE DE FONDO SOLO EN MODO PRESENTACIÓN */}
       {modoPresentacion && (
         <div
           aria-hidden="true"
@@ -1761,7 +1874,6 @@ export default function DocentePage() {
           </div>
         )}
 
-        {/* BARRA SUPERIOR LIMPIA Y SIN CORTES */}
         <header
           className={`flex flex-wrap items-center justify-between gap-3 px-4 rounded-2xl border transition shrink-0 ${
             modoPresentacion
@@ -1844,6 +1956,11 @@ export default function DocentePage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              {conectadosVivo} en vivo
+            </span>
+
             {!esDiapositivaQr && (
               <button
                 type="button"
@@ -1874,7 +1991,6 @@ export default function DocentePage() {
           </div>
         </header>
 
-        {/* RIEL SUPERIOR DE PREGUNTAS (CON ARRASTRE PARA REORDENAR) */}
         {!modoPresentacion && (
           <section
             aria-label="Preguntas de la clase"
@@ -2027,7 +2143,6 @@ export default function DocentePage() {
           </section>
         )}
 
-        {/* ZONA PRINCIPAL: ESCENARIO IZQUIERDO + CREADOR/EDITOR DERECHO */}
         <div
           className={
             modoPresentacion
@@ -2035,7 +2150,6 @@ export default function DocentePage() {
               : "grid lg:grid-cols-12 gap-4 items-start"
           }
         >
-          {/* COLUMNA IZQUIERDA: PREGUNTA ACTIVA Y RESULTADOS */}
           <div
             className={
               modoPresentacion
@@ -2299,8 +2413,8 @@ export default function DocentePage() {
 
                   <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    {sala.participantesConectados}{" "}
-                    {sala.participantesConectados === 1
+                    {conectadosVivo}{" "}
+                    {conectadosVivo === 1
                       ? "estudiante conectado"
                       : "estudiantes conectados"}
                   </div>
@@ -2341,7 +2455,6 @@ export default function DocentePage() {
                     )}
                   </div>
 
-                  {/* NUBE EN ESPIRAL: AGRUPADA POR NORMALIZACIÓN, HASTA 50 VISIBLES */}
                   {visualizacionActiva === "nube" ? (
                     itemsEspiralNube.length === 0 ? (
                       <div
@@ -2659,7 +2772,6 @@ export default function DocentePage() {
                     </div>
                   )}
 
-                  {/* COMENTARIOS DE ESTUDIANTES */}
                   {comentariosRecibidos.length > 0 && (
                     <div className="border-t border-slate-100 pt-3 space-y-2">
                       <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
@@ -2686,7 +2798,6 @@ export default function DocentePage() {
               )}
             </section>
 
-            {/* MARCA DISCRETA EN PRESENTACIÓN */}
             {modoPresentacion && (
               <div
                 className={`flex items-center justify-between gap-4 px-2 text-slate-500 select-none shrink-0 ${
@@ -2713,7 +2824,6 @@ export default function DocentePage() {
               </div>
             )}
 
-            {/* TARJETA COMPACTA DE INGRESO DE ESTUDIANTES */}
             {!modoPresentacion && (
               <section className="bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5 min-w-0">
@@ -2750,7 +2860,6 @@ export default function DocentePage() {
             )}
           </div>
 
-          {/* COLUMNA DERECHA: CREAR O EDITAR PREGUNTA */}
           {!modoPresentacion && (
             <form
               onSubmit={handleGuardarPregunta}
@@ -3073,7 +3182,6 @@ export default function DocentePage() {
                 </div>
               )}
 
-              {/* AJUSTES COMPACTOS */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                 {(tipo === "opcion" || tipo === "test") && (
                   <>
@@ -3277,7 +3385,6 @@ export default function DocentePage() {
         </div>
       </div>
 
-      {/* MODAL PARA MOSTRAR QR */}
       {mostrarQrModal && (
         <div
           onClick={() => setMostrarQrModal(false)}
