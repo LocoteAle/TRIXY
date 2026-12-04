@@ -65,6 +65,7 @@ export type PreguntaHistorial = {
 export type Sala = {
   codigo: string;
   titulo: string;
+  carpeta: string;
   docenteId: string | null;
   creadaEn: number;
   pregunta: PreguntaActiva | null;
@@ -77,8 +78,8 @@ export type Sala = {
 };
 
 const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-const VENTANA_ACTIVO_MS = 10000;
 const SEPARADOR_COMENTARIO = " ||COMENTARIO|| ";
+export const CARPETA_DEFECTO = "General";
 
 function generarCodigoAleatorio(longitud = 4): string {
   let codigo = "";
@@ -89,19 +90,9 @@ function generarCodigoAleatorio(longitud = 4): string {
   return codigo;
 }
 
-function limpiarConectadosActivos(
-  rawConectados: unknown,
-  ahora = Date.now()
-): Record<string, number> {
-  const mapa: Record<string, number> = {};
-  if (rawConectados && typeof rawConectados === "object") {
-    for (const [k, v] of Object.entries(rawConectados as Record<string, unknown>)) {
-      if (typeof v === "number" && ahora - v <= VENTANA_ACTIVO_MS) {
-        mapa[k] = v;
-      }
-    }
-  }
-  return mapa;
+function normalizarCarpeta(raw: unknown): string {
+  const txt = typeof raw === "string" ? raw.trim() : "";
+  return txt || CARPETA_DEFECTO;
 }
 
 function normalizarConfig(
@@ -198,8 +189,6 @@ function extraerSlidesYActiva(
   slideIndex: number;
   historialPreguntas: PreguntaHistorial[];
   esperandoQr: boolean;
-  conectadosMapa: Record<string, number>;
-  participantesConectados: number;
 } {
   const historialPreguntas: PreguntaHistorial[] = Array.isArray(
     rawPregunta?._historial
@@ -208,8 +197,6 @@ function extraerSlidesYActiva(
     : [];
 
   const esperandoQr = Boolean(rawPregunta?._esperandoQr);
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-  const participantesConectados = Object.keys(conectadosMapa).length;
 
   let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
     ? (rawPregunta._slides as Record<string, unknown>[]).map((s) => {
@@ -289,8 +276,6 @@ function extraerSlidesYActiva(
       slideIndex,
       historialPreguntas,
       esperandoQr,
-      conectadosMapa,
-      participantesConectados,
     };
   }
 
@@ -300,8 +285,6 @@ function extraerSlidesYActiva(
     slideIndex: -1,
     historialPreguntas,
     esperandoQr,
-    conectadosMapa,
-    participantesConectados,
   };
 }
 
@@ -310,8 +293,7 @@ function construirPayloadPregunta(
   slides: SlidePregunta[],
   slideIndex: number,
   historialPreguntas: PreguntaHistorial[],
-  esperandoQr = false,
-  conectadosMapa: Record<string, number> = {}
+  esperandoQr = false
 ) {
   return {
     ...(preguntaActual ?? {}),
@@ -319,7 +301,6 @@ function construirPayloadPregunta(
     _slideIndex: slideIndex,
     _historial: historialPreguntas,
     _esperandoQr: esperandoQr,
-    _conectados: conectadosMapa,
   };
 }
 
@@ -329,7 +310,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
 
   const { data: filaSala, error: errSala } = await supabase
     .from("salas")
-    .select("codigo, titulo, docente_id, creada_en, pregunta")
+    .select("codigo, titulo, carpeta, docente_id, creada_en, pregunta")
     .eq("codigo", codigoLimpio)
     .maybeSingle();
 
@@ -368,7 +349,6 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     slideIndex,
     historialPreguntas,
     esperandoQr,
-    participantesConectados,
   } = extraerSlidesYActiva(rawPregunta, respuestasTabla);
 
   const activaSlide = slides[slideIndex];
@@ -379,6 +359,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
   return {
     codigo: String(filaSala.codigo),
     titulo: String(filaSala.titulo ?? `Clase ${filaSala.codigo}`),
+    carpeta: normalizarCarpeta(filaSala.carpeta),
     docenteId: filaSala.docente_id ? String(filaSala.docente_id) : null,
     creadaEn: filaSala.creada_en
       ? new Date(String(filaSala.creada_en)).getTime()
@@ -389,99 +370,60 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     slides,
     slideIndex,
     esperandoQr,
-    participantesConectados,
+    participantesConectados: 0,
   };
 }
 
-export async function registrarPresenciaEstudiante(
+/**
+ * Canal de presencia en memoria (Supabase Realtime Presence).
+ * Evita escribir en la tabla `salas` cada segundo y elimina colisiones al cambiar de slide.
+ */
+export function conectarPresenciaSala(
   codigo: string,
-  participanteId: string
-): Promise<void> {
+  participanteId: string | null,
+  onConteo?: (total: number) => void
+): () => void {
   const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio || !participanteId) return;
+  if (!codigoLimpio) return () => {};
 
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
+  const canal = supabase.channel(`presencia-${codigoLimpio}`, {
+    config: {
+      presence: {
+        key: participanteId || `visor-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    },
+  });
 
-  if (!filaSala) return;
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-  const {
-    preguntaActual,
-    slides,
-    slideIndex,
-    historialPreguntas,
-    esperandoQr,
-    conectadosMapa,
-  } = extraerSlidesYActiva(rawPregunta, []);
-
-  const ahora = Date.now();
-  const siguientesConectados: Record<string, number> = {
-    ...conectadosMapa,
-    [participanteId]: ahora,
+  const actualizarConteo = () => {
+    if (!onConteo) return;
+    const estado = canal.presenceState();
+    let totalEstudiantes = 0;
+    for (const entradas of Object.values(estado)) {
+      const lista = entradas as Array<{ rol?: string }>;
+      if (lista.some((item) => item.rol === "estudiante")) {
+        totalEstudiantes += 1;
+      }
+    }
+    onConteo(totalEstudiantes);
   };
 
-  await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActual,
-        slides,
-        slideIndex,
-        historialPreguntas,
-        esperandoQr,
-        siguientesConectados
-      ),
-    })
-    .eq("codigo", codigoLimpio);
-}
+  canal
+    .on("presence", { event: "sync" }, actualizarConteo)
+    .on("presence", { event: "join" }, actualizarConteo)
+    .on("presence", { event: "leave" }, actualizarConteo)
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED" && participanteId) {
+        await canal.track({
+          rol: "estudiante",
+          id: participanteId,
+          ts: Date.now(),
+        });
+      }
+    });
 
-export async function salirDeSalaEstudiante(
-  codigo: string,
-  participanteId: string
-): Promise<void> {
-  const codigoLimpio = codigo.trim().toUpperCase();
-  if (!codigoLimpio || !participanteId) return;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-
-  if (!filaSala) return;
-
-  const rawPregunta =
-    (filaSala.pregunta as Record<string, unknown> | null) ?? null;
-  const {
-    preguntaActual,
-    slides,
-    slideIndex,
-    historialPreguntas,
-    esperandoQr,
-    conectadosMapa,
-  } = extraerSlidesYActiva(rawPregunta, []);
-
-  const siguientesConectados = { ...conectadosMapa };
-  delete siguientesConectados[participanteId];
-
-  await supabase
-    .from("salas")
-    .update({
-      pregunta: construirPayloadPregunta(
-        preguntaActual,
-        slides,
-        slideIndex,
-        historialPreguntas,
-        esperandoQr,
-        siguientesConectados
-      ),
-    })
-    .eq("codigo", codigoLimpio);
+  return () => {
+    void supabase.removeChannel(canal);
+  };
 }
 
 export async function establecerEstadoQrSala(
@@ -492,15 +434,6 @@ export async function establecerEstadoQrSala(
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual) return null;
 
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
   const { error } = await supabase
     .from("salas")
     .update({
@@ -509,8 +442,7 @@ export async function establecerEstadoQrSala(
         actual.slides,
         actual.slideIndex,
         actual.historialPreguntas,
-        esperandoQr,
-        conectadosMapa
+        esperandoQr
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -520,14 +452,13 @@ export async function establecerEstadoQrSala(
   return {
     ...actual,
     esperandoQr,
-    participantesConectados: Object.keys(conectadosMapa).length,
   };
 }
 
 export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
   const { data, error } = await supabase
     .from("salas")
-    .select("codigo, titulo, docente_id, creada_en, pregunta")
+    .select("codigo, titulo, carpeta, docente_id, creada_en, pregunta")
     .eq("docente_id", docenteId)
     .order("creada_en", { ascending: false });
 
@@ -542,12 +473,12 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
       slideIndex,
       historialPreguntas,
       esperandoQr,
-      participantesConectados,
     } = extraerSlidesYActiva(rawPregunta, []);
 
     return {
       codigo: String(fila.codigo),
       titulo: String(fila.titulo ?? `Clase ${fila.codigo}`),
+      carpeta: normalizarCarpeta(fila.carpeta),
       docenteId: fila.docente_id ? String(fila.docente_id) : null,
       creadaEn: fila.creada_en
         ? new Date(String(fila.creada_en)).getTime()
@@ -558,17 +489,19 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
       slides,
       slideIndex,
       esperandoQr,
-      participantesConectados,
+      participantesConectados: 0,
     };
   });
 }
 
 export async function crearSala(
   titulo?: string,
-  docenteId?: string
+  docenteId?: string,
+  carpeta?: string
 ): Promise<Sala> {
   const tituloFinal = titulo?.trim() || "Clase sin título";
-  const payloadInicial = construirPayloadPregunta(null, [], -1, [], false, {});
+  const carpetaFinal = normalizarCarpeta(carpeta);
+  const payloadInicial = construirPayloadPregunta(null, [], -1, [], false);
 
   for (let intento = 0; intento < 8; intento++) {
     const codigo = generarCodigoAleatorio(4);
@@ -582,6 +515,7 @@ export async function crearSala(
       const { error } = await supabase.from("salas").insert({
         codigo,
         titulo: tituloFinal,
+        carpeta: carpetaFinal,
         docente_id: docenteId ?? null,
         pregunta: payloadInicial,
       });
@@ -590,6 +524,7 @@ export async function crearSala(
         return {
           codigo,
           titulo: tituloFinal,
+          carpeta: carpetaFinal,
           docenteId: docenteId ?? null,
           creadaEn: Date.now(),
           pregunta: null,
@@ -608,12 +543,14 @@ export async function crearSala(
   await supabase.from("salas").upsert({
     codigo: respaldo,
     titulo: tituloFinal,
+    carpeta: carpetaFinal,
     docente_id: docenteId ?? null,
     pregunta: payloadInicial,
   });
   return {
     codigo: respaldo,
     titulo: tituloFinal,
+    carpeta: carpetaFinal,
     docenteId: docenteId ?? null,
     creadaEn: Date.now(),
     pregunta: null,
@@ -624,6 +561,40 @@ export async function crearSala(
     esperandoQr: false,
     participantesConectados: 0,
   };
+}
+
+export async function moverSalaACarpeta(
+  codigo: string,
+  nuevaCarpeta: string
+): Promise<boolean> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  const carpetaFinal = normalizarCarpeta(nuevaCarpeta);
+  if (!codigoLimpio) return false;
+
+  const { error } = await supabase
+    .from("salas")
+    .update({ carpeta: carpetaFinal })
+    .eq("codigo", codigoLimpio);
+
+  return !error;
+}
+
+export async function renombrarCarpetaDocente(
+  docenteId: string,
+  carpetaActual: string,
+  carpetaNueva: string
+): Promise<boolean> {
+  const origen = normalizarCarpeta(carpetaActual);
+  const destino = normalizarCarpeta(carpetaNueva);
+  if (!docenteId || origen === destino) return true;
+
+  const { error } = await supabase
+    .from("salas")
+    .update({ carpeta: destino })
+    .eq("docente_id", docenteId)
+    .eq("carpeta", origen);
+
+  return !error;
 }
 
 export async function eliminarSala(codigo: string): Promise<boolean> {
@@ -654,15 +625,6 @@ export async function agregarSlide(
   const codigoLimpio = codigo.trim().toUpperCase();
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual || !enunciado.trim()) return null;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const tieneOpciones = tipo === "opcion" || tipo === "test";
   const configNormalizada = normalizarConfig(config, tipo);
@@ -701,8 +663,7 @@ export async function agregarSlide(
         slidesActualizados,
         nuevoIndice,
         actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
+        actual.esperandoQr
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -728,15 +689,6 @@ export async function editarSlideSala(
   if (indiceAEditar < 0 || indiceAEditar >= actual.slides.length) {
     return { sala: actual, errorMsg: "Índice de pregunta fuera de rango." };
   }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const tieneOpciones = datos.tipo === "opcion" || datos.tipo === "test";
   const configNormalizada = normalizarConfig(datos.config, datos.tipo);
@@ -783,8 +735,7 @@ export async function editarSlideSala(
         slidesActualizados,
         indiceActivo,
         actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
+        actual.esperandoQr
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -805,15 +756,6 @@ export async function seleccionarSlide(
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual || actual.slides.length === 0) return actual;
   if (nuevoIndice < 0 || nuevoIndice >= actual.slides.length) return actual;
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const slidesConRespaldo = actual.slides.map((s, idx) =>
     idx === actual.slideIndex
@@ -849,8 +791,7 @@ export async function seleccionarSlide(
         slidesConRespaldo,
         nuevoIndice,
         actual.historialPreguntas,
-        false,
-        conectadosMapa
+        false
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -864,7 +805,6 @@ export async function seleccionarSlide(
     slides: slidesConRespaldo,
     slideIndex: nuevoIndice,
     esperandoQr: false,
-    participantesConectados: Object.keys(conectadosMapa).length,
   };
 }
 
@@ -878,15 +818,6 @@ export async function eliminarSlide(
     return actual;
   }
 
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
   const restantes = actual.slides.filter((_, idx) => idx !== indiceAEliminar);
 
   if (restantes.length === 0) {
@@ -898,8 +829,7 @@ export async function eliminarSlide(
           [],
           -1,
           actual.historialPreguntas,
-          actual.esperandoQr,
-          conectadosMapa
+          actual.esperandoQr
         ),
       })
       .eq("codigo", codigoLimpio);
@@ -929,8 +859,7 @@ export async function eliminarSlide(
         restantes,
         nuevoIndice,
         actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
+        actual.esperandoQr
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -958,15 +887,6 @@ export async function reordenarSlides(
   ) {
     return actual;
   }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const slidesNormalizados = actual.slides.map((s) => ({
     ...s,
@@ -1010,8 +930,7 @@ export async function reordenarSlides(
         copia,
         nuevoIndiceActivo,
         actual.historialPreguntas,
-        actual.esperandoQr,
-        conectadosMapa
+        actual.esperandoQr
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1025,7 +944,6 @@ export async function reordenarSlides(
     slides: copia,
     slideIndex: nuevoIndiceActivo,
     esperandoQr: false,
-    participantesConectados: Object.keys(conectadosMapa).length,
   };
 }
 
@@ -1054,15 +972,6 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
   const actual = await armarSalaCompleta(codigoLimpio);
   if (!actual?.pregunta) return actual;
 
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
-
   const cerrada: PreguntaActiva = {
     ...actual.pregunta,
     abierta: false,
@@ -1086,8 +995,7 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
         slidesActualizados,
         actual.slideIndex,
         actual.historialPreguntas,
-        false,
-        conectadosMapa
+        false
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1104,15 +1012,6 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
   if (!actual) return null;
 
   await supabase.from("respuestas").delete().eq("sala_codigo", codigoLimpio);
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const marcaReseteo = Date.now();
 
@@ -1134,8 +1033,7 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
         slidesReseteados,
         actual.slideIndex,
         actual.historialPreguntas,
-        false,
-        conectadosMapa
+        false
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1148,7 +1046,6 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
     respuestas: [],
     slides: slidesReseteados,
     esperandoQr: false,
-    participantesConectados: Object.keys(conectadosMapa).length,
   };
 }
 
@@ -1170,15 +1067,6 @@ export async function enviarRespuesta(
   if (!actual?.pregunta || !actual.pregunta.abierta || actual.esperandoQr) {
     return actual;
   }
-
-  const { data: filaSala } = await supabase
-    .from("salas")
-    .select("pregunta")
-    .eq("codigo", codigoLimpio)
-    .maybeSingle();
-  const rawPregunta =
-    (filaSala?.pregunta as Record<string, unknown> | null) ?? null;
-  const conectadosMapa = limpiarConectadosActivos(rawPregunta?._conectados);
 
   const slideActiva = actual.slides[actual.slideIndex];
   const slideIdActual = slideActiva?.id ?? actual.pregunta.id;
@@ -1229,8 +1117,7 @@ export async function enviarRespuesta(
         slidesActualizados,
         actual.slideIndex,
         actual.historialPreguntas,
-        false,
-        conectadosMapa
+        false
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1241,7 +1128,6 @@ export async function enviarRespuesta(
     ...actual,
     respuestas: respuestasDelSlide,
     slides: slidesActualizados,
-    participantesConectados: Object.keys(conectadosMapa).length,
   };
 }
 
@@ -1259,7 +1145,7 @@ export function suscribirSala(
   };
 
   const canal = supabase
-    .channel(`sala-${codigoLimpio}`)
+    .channel(`sala-${codigoLimpio}-${Math.random().toString(36).slice(2, 6)}`)
     .on(
       "postgres_changes",
       {
@@ -1284,7 +1170,11 @@ export function suscribirSala(
         void refrescar();
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void refrescar();
+      }
+    });
 
   return () => {
     activo = false;
