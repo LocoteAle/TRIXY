@@ -7,7 +7,6 @@ import { supabase } from "@/lib/supabase";
 import { CarpetasClases } from "@/components/CarpetasClases";
 import {
   agregarSlide,
-  CARPETA_DEFECTO,
   cerrarPregunta,
   conectarPresenciaSala,
   CONFIG_DEFECTO,
@@ -154,12 +153,12 @@ export default function DocentePage() {
   const [mensajeAuth, setMensajeAuth] = useState("");
   const [enviandoAuth, setEnviandoAuth] = useState(false);
 
-  // Historial y carpetas
+  // Historial y carpetas estilo Drive (sin carpeta "General")
   const [historial, setHistorial] = useState<Sala[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
   const [carpetasExtra, setCarpetasExtra] = useState<string[]>([]);
-  const [carpetaFiltro, setCarpetaFiltro] = useState<string>("TODAS");
-  const [carpetaNuevaClase, setCarpetaNuevaClase] = useState<string>(CARPETA_DEFECTO);
+  const [carpetaAbierta, setCarpetaAbierta] = useState<string | null>(null);
+  const [moviendoCodigo, setMoviendoCodigo] = useState<string | null>(null);
   const [tituloNuevaClase, setTituloNuevaClase] = useState("");
   const [creandoClase, setCreandoClase] = useState(false);
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
@@ -225,14 +224,19 @@ export default function DocentePage() {
     };
   }, [detenerDictado]);
 
-  // Lista unificada de carpetas disponibles
+  // Lista limpia de carpetas reales (sin "General")
   const carpetasDisponibles = useMemo(() => {
-    const setCarpetas = new Set<string>([CARPETA_DEFECTO]);
+    const setCarpetas = new Set<string>();
     for (const c of carpetasExtra) {
-      if (c.trim()) setCarpetas.add(c.trim());
+      if (c.trim() && c.trim().toLowerCase() !== "general") {
+        setCarpetas.add(c.trim());
+      }
     }
     for (const item of historial) {
-      if (item.carpeta?.trim()) setCarpetas.add(item.carpeta.trim());
+      const carp = item.carpeta?.trim() ?? "";
+      if (carp && carp.toLowerCase() !== "general") {
+        setCarpetas.add(carp);
+      }
     }
     return Array.from(setCarpetas);
   }, [carpetasExtra, historial]);
@@ -241,35 +245,35 @@ export default function DocentePage() {
     const mapa: Record<string, number> = {};
     for (const c of carpetasDisponibles) mapa[c] = 0;
     for (const item of historial) {
-      const carp = item.carpeta || CARPETA_DEFECTO;
-      mapa[carp] = (mapa[carp] ?? 0) + 1;
+      const carp = item.carpeta?.trim() ?? "";
+      if (carp && carp.toLowerCase() !== "general") {
+        mapa[carp] = (mapa[carp] ?? 0) + 1;
+      }
     }
     return mapa;
   }, [carpetasDisponibles, historial]);
 
-  const historialFiltrado = useMemo(() => {
-    if (carpetaFiltro === "TODAS") return historial;
-    return historial.filter(
-      (item) => (item.carpeta || CARPETA_DEFECTO) === carpetaFiltro
-    );
-  }, [historial, carpetaFiltro]);
+  // Si hay carpeta abierta, muestra solo las de adentro; si no, muestra las clases sueltas
+  const clasesVisibles = useMemo(() => {
+    if (carpetaAbierta) {
+      return historial.filter(
+        (item) => (item.carpeta?.trim() ?? "") === carpetaAbierta
+      );
+    }
+    return historial.filter((item) => {
+      const carp = item.carpeta?.trim() ?? "";
+      return !carp || carp.toLowerCase() === "general";
+    });
+  }, [historial, carpetaAbierta]);
 
   const handleCrearCarpeta = (nombre: string) => {
     const limpio = nombre.trim();
-    if (!limpio) return;
+    if (!limpio || limpio.toLowerCase() === "general") return;
     setCarpetasExtra((prev) => (prev.includes(limpio) ? prev : [...prev, limpio]));
-    setCarpetaFiltro(limpio);
-    setCarpetaNuevaClase(limpio);
-  };
-
-  const handleSeleccionarFiltroCarpeta = (carpeta: string) => {
-    setCarpetaFiltro(carpeta);
-    if (carpeta !== "TODAS") {
-      setCarpetaNuevaClase(carpeta);
-    }
   };
 
   const handleMoverClaseCarpeta = async (codigo: string, nuevaCarpeta: string) => {
+    setMoviendoCodigo(null);
     setHistorial((prev) =>
       prev.map((item) =>
         item.codigo === codigo ? { ...item, carpeta: nuevaCarpeta } : item
@@ -727,14 +731,11 @@ export default function DocentePage() {
     if (!usuario || !tituloNuevaClase.trim()) return;
     setCreandoClase(true);
 
-    const carpetaDestino =
-      carpetaNuevaClase.trim() ||
-      (carpetaFiltro !== "TODAS" ? carpetaFiltro : CARPETA_DEFECTO);
-
+    // Si estás dentro de una carpeta, se guarda allí; si estás fuera, queda como clase suelta
     const nueva = await crearSala(
       tituloNuevaClase.trim(),
       usuario.id,
-      carpetaDestino
+      carpetaAbierta ?? ""
     );
     setHistorial((prev) => [nueva, ...prev]);
     setTituloNuevaClase("");
@@ -1503,7 +1504,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 2: HISTORIAL ENLISTADO DE CLASES CON CARPETAS
+  // VISTA 2: HISTORIAL ENLISTADO DE CLASES CON CARPETAS ESTILO DRIVE
   if (!sala) {
     return (
       <main className="min-h-screen bg-slate-50/60 text-[#14284b] flex flex-col justify-between">
@@ -1533,14 +1534,14 @@ export default function DocentePage() {
           </div>
         </header>
 
-        <section className="w-full max-w-6xl mx-auto px-6 py-8 flex-1 space-y-5">
+        <section className="w-full max-w-6xl mx-auto px-6 py-8 flex-1 space-y-6">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#14284b]">
               Mis clases
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Organiza tus clases por materia o universidad en carpetas, edita tus preguntas o
-              proyecta en vivo.
+              Crea carpetas para tus materias o arrastra cualquier clase encima de una
+              carpeta para organizarla.
             </p>
           </div>
 
@@ -1550,17 +1551,22 @@ export default function DocentePage() {
             </div>
           )}
 
-          {/* BARRA DE CARPETAS */}
+          {/* CARPETAS VISUALES */}
           <CarpetasClases
             carpetas={carpetasDisponibles}
-            carpetaActiva={carpetaFiltro}
+            carpetaAbierta={carpetaAbierta}
             conteoPorCarpeta={conteoPorCarpeta}
-            totalClases={historial.length}
-            onSeleccionarCarpeta={handleSeleccionarFiltroCarpeta}
+            onAbrirCarpeta={(carp) => {
+              setMoviendoCodigo(null);
+              setCarpetaAbierta(carp);
+            }}
             onCrearCarpeta={handleCrearCarpeta}
+            onSoltarClaseEnCarpeta={(codigo, carpDestino) =>
+              void handleMoverClaseCarpeta(codigo, carpDestino)
+            }
           />
 
-          {/* FORMULARIO CREAR CLASE CON SELECTOR DE CARPETA */}
+          {/* FORMULARIO CREAR CLASE (SIN DESPLEGABLES ARTIFICIALES) */}
           <form
             onSubmit={handleCrearClase}
             className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 shadow-sm"
@@ -1570,22 +1576,13 @@ export default function DocentePage() {
               required
               value={tituloNuevaClase}
               onChange={(e) => setTituloNuevaClase(e.target.value)}
-              placeholder="Nombre de la clase (ej. Psicología Médica - Semana 4)"
+              placeholder={
+                carpetaAbierta
+                  ? `Nueva clase dentro de "${carpetaAbierta}"...`
+                  : "Nombre de la nueva clase (ej. Psicología Médica - Semana 4)"
+              }
               className="flex-1 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-sm focus:bg-white focus:outline-none focus:border-[#7a1c2e]"
             />
-
-            <select
-              value={carpetaNuevaClase}
-              onChange={(e) => setCarpetaNuevaClase(e.target.value)}
-              aria-label="Carpeta para la nueva clase"
-              className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-[#14284b] focus:bg-white focus:outline-none focus:border-[#7a1c2e]"
-            >
-              {carpetasDisponibles.map((c) => (
-                <option key={c} value={c}>
-                  📁 {c}
-                </option>
-              ))}
-            </select>
 
             <button
               type="submit"
@@ -1596,33 +1593,52 @@ export default function DocentePage() {
             </button>
           </form>
 
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+          {/* LISTA DE CLASES */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-visible">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 rounded-t-2xl">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                {carpetaFiltro === "TODAS"
-                  ? `Todas las clases (${historialFiltrado.length})`
-                  : `Carpeta: ${carpetaFiltro} (${historialFiltrado.length})`}
+                {carpetaAbierta
+                  ? `Clases en ${carpetaAbierta} (${clasesVisibles.length})`
+                  : `Clases (${clasesVisibles.length})`}
               </h2>
+              {!carpetaAbierta && carpetasDisponibles.length > 0 && clasesVisibles.length > 0 && (
+                <span className="text-[11px] text-slate-400 hidden sm:inline">
+                  Arrastra una clase hacia una carpeta o usa “Mover”
+                </span>
+              )}
             </div>
 
             {cargandoHistorial ? (
               <p className="text-sm text-slate-500 p-6">Cargando tus clases...</p>
-            ) : historialFiltrado.length === 0 ? (
+            ) : clasesVisibles.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
-                {historial.length === 0
+                {carpetaAbierta
+                  ? `Esta carpeta aún está vacía. Crea una clase arriba para guardarla aquí.`
+                  : historial.length === 0
                   ? "Aún no tienes clases guardadas. Crea tu primera clase arriba para comenzar."
-                  : `No hay clases en la carpeta "${carpetaFiltro}". Crea una arriba o mueve una existente aquí.`}
+                  : "Todas tus clases están organizadas dentro de tus carpetas."}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {historialFiltrado.map((item) => {
+                {clasesVisibles.map((item) => {
                   const cargandoEsta = abriendoCodigo === item.codigo;
                   const editandoNombre = editandoNombreCodigo === item.codigo;
                   const guardandoNombre = guardandoNombreCodigo === item.codigo;
+                  const menuMoverAbierto = moviendoCodigo === item.codigo;
+                  const estaEnCarpeta = Boolean(
+                    item.carpeta &&
+                      item.carpeta.trim() &&
+                      item.carpeta.trim().toLowerCase() !== "general"
+                  );
 
                   return (
                     <div
                       key={item.codigo}
+                      draggable={!editandoNombre}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("text/codigo-clase", item.codigo);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
                       className="px-5 py-4 hover:bg-slate-50/80 transition flex flex-wrap items-center justify-between gap-4"
                     >
                       <div className="flex items-center gap-3.5 min-w-0 flex-1">
@@ -1687,33 +1703,69 @@ export default function DocentePage() {
                             </div>
                           )}
 
-                          <div className="flex flex-wrap items-center gap-2 mt-1 pl-0.5">
-                            <span className="text-xs text-slate-500">
-                              {item.slides.length}{" "}
-                              {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
-                              {new Date(item.creadaEn).toLocaleDateString()}
-                            </span>
-
-                            <select
-                              value={item.carpeta || CARPETA_DEFECTO}
-                              onChange={(e) =>
-                                void handleMoverClaseCarpeta(item.codigo, e.target.value)
-                              }
-                              title="Mover clase a otra carpeta"
-                              aria-label="Mover clase a carpeta"
-                              className="text-[11px] font-bold text-[#7a1c2e] bg-[#7a1c2e]/8 border border-[#7a1c2e]/15 rounded-lg px-2 py-0.5 cursor-pointer focus:outline-none"
-                            >
-                              {carpetasDisponibles.map((c) => (
-                                <option key={c} value={c}>
-                                  📁 {c}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5 pl-0.5">
+                            {item.slides.length}{" "}
+                            {item.slides.length === 1 ? "pregunta" : "preguntas"} ·{" "}
+                            {new Date(item.creadaEn).toLocaleDateString()}
+                          </p>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 relative">
+                        {(carpetasDisponibles.length > 0 || estaEnCarpeta) && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMoviendoCodigo(
+                                  menuMoverAbierto ? null : item.codigo
+                                )
+                              }
+                              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold hover:bg-slate-100 transition"
+                            >
+                              Mover
+                            </button>
+
+                            {menuMoverAbierto && (
+                              <div className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-white border border-slate-200 shadow-lg py-1.5 z-30">
+                                <p className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                  Mover a carpeta
+                                </p>
+                                {carpetasDisponibles.map((carp) => (
+                                  <button
+                                    key={carp}
+                                    type="button"
+                                    onClick={() =>
+                                      void handleMoverClaseCarpeta(
+                                        item.codigo,
+                                        carp
+                                      )
+                                    }
+                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-[#14284b] hover:bg-slate-50 flex items-center gap-2"
+                                  >
+                                    <span>📁</span>
+                                    <span className="truncate">{carp}</span>
+                                  </button>
+                                ))}
+                                {estaEnCarpeta && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleMoverClaseCarpeta(
+                                        item.codigo,
+                                        ""
+                                      )
+                                    }
+                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 border-t border-slate-100 mt-1"
+                                  >
+                                    Sacar de esta carpeta
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <button
                           type="button"
                           disabled={cargandoEsta}
@@ -2395,1052 +2447,4 @@ export default function DocentePage() {
                   </div>
 
                   {qrUrl && (
-                    <div className="relative inline-flex items-center justify-center rounded-2xl border-2 border-[#7a1c2e]/20 p-2.5 bg-white shadow-sm">
-                      <img
-                        src={qrUrl}
-                        alt={`QR de la sala ${sala.codigo}`}
-                        className="w-40 h-40 sm:w-48 sm:h-48 lg:w-52 lg:h-52 rounded-xl block"
-                      />
-                      <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
-                        <img
-                          src="/trixy-qr.jpg"
-                          alt="Símbolo TRIXY MENTOR"
-                          className="w-7 h-7 object-contain mix-blend-multiply"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    {conectadosVivo}{" "}
-                    {conectadosVivo === 1
-                      ? "estudiante conectado"
-                      : "estudiantes conectados"}
-                  </div>
-                </div>
-              ) : !sala.pregunta ? (
-                <div className="py-10 text-center space-y-1.5">
-                  <p className="text-sm font-bold text-[#14284b]">
-                    Aún no hay una pregunta seleccionada
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Crea una pregunta en el panel derecho o elige una de la barra superior.
-                  </p>
-                </div>
-              ) : (
-                <div
-                  className={
-                    modoPresentacion
-                      ? "space-y-6 flex-1 flex flex-col justify-center"
-                      : "space-y-4"
-                  }
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h2
-                      className={
-                        modoPresentacion
-                          ? "text-3xl sm:text-5xl font-black text-[#14284b] leading-tight tracking-tight"
-                          : "text-lg sm:text-xl font-extrabold text-[#14284b] leading-snug"
-                      }
-                    >
-                      {enunciadoLimpio}
-                    </h2>
-
-                    {resumenTest && mostrarSolucionTest && (
-                      <span className="px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
-                        {resumenTest.pctAciertos}% aciertos ({resumenTest.aciertos}/
-                        {resumenTest.total})
-                      </span>
-                    )}
-                  </div>
-
-                  {visualizacionActiva === "nube" ? (
-                    itemsEspiralNube.length === 0 ? (
-                      <div
-                        className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
-                          modoPresentacion
-                            ? "bg-white/60 min-h-[300px] p-10 text-base font-medium"
-                            : "bg-slate-50 p-7 text-xs"
-                        }`}
-                      >
-                        <span>Esperando respuestas de los estudiantes...</span>
-                      </div>
-                    ) : (
-                      <div
-                        className={`relative flex flex-col justify-between overflow-hidden ${
-                          modoPresentacion
-                            ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/80 to-amber-50/80 border border-white px-7 py-7 min-h-[340px] flex-1"
-                            : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
-                        }`}
-                      >
-                        <div
-                          className={`flex flex-wrap items-center justify-center content-center flex-1 ${
-                            modoPresentacion ? "gap-x-5 gap-y-3" : "gap-x-4 gap-y-2.5"
-                          }`}
-                        >
-                          {itemsEspiralNube.map((item, idx) => {
-                            const denom = Math.max(1, totalEspiral - 1);
-                            const factorRecencia = 1 - idx / denom;
-                            const colorPalabra =
-                              PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
-
-                            const escalaEspiral = Number(
-                              (0.58 + factorRecencia * 0.57).toFixed(2)
-                            );
-
-                            const tamanoPx = modoPresentacion
-                              ? Math.round(16 + factorRecencia * 24)
-                              : Math.round(12 + factorRecencia * 14);
-
-                            const angulo = idx * ANGULO_AUREO;
-                            const radioEspiral = (1 - factorRecencia * 0.7) * 14;
-                            const desplX = Number(
-                              (Math.cos(angulo) * radioEspiral).toFixed(1)
-                            );
-                            const desplY = Number(
-                              (Math.sin(angulo) * radioEspiral).toFixed(1)
-                            );
-                            const inclinacion = Number(
-                              (Math.sin(angulo) * 2.2).toFixed(1)
-                            );
-                            const opacidad = Number(
-                              (0.45 + factorRecencia * 0.55).toFixed(2)
-                            );
-
-                            const etiquetaCantidad =
-                              sala.pregunta?.tipo === "nube"
-                                ? `${item.cantidad} ${
-                                    item.cantidad === 1 ? "vez" : "veces"
-                                  }`
-                                : modoMetricasVista === "porcentaje"
-                                ? `${item.pct}%`
-                                : modoMetricasVista === "conteo"
-                                ? `${item.cantidad}`
-                                : `${item.pct}% · ${item.cantidad}`;
-
-                            return (
-                              <div
-                                key={item.clave}
-                                style={{
-                                  opacity: opacidad,
-                                  transform: `translate3d(${desplX}px, ${desplY}px, 0) scale(${escalaEspiral}) rotate(${inclinacion}deg)`,
-                                }}
-                                className="inline-flex flex-col items-center justify-center select-none transition-all duration-500 ease-out px-1.5 py-0.5"
-                              >
-                                <span
-                                  style={{
-                                    fontSize: `${tamanoPx}px`,
-                                    color: colorPalabra,
-                                    fontWeight: factorRecencia > 0.65 ? 900 : 700,
-                                  }}
-                                  className="leading-tight tracking-tight"
-                                >
-                                  {item.texto}
-                                </span>
-                                <span
-                                  style={{
-                                    backgroundColor: `${colorPalabra}14`,
-                                    color: colorPalabra,
-                                  }}
-                                  className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
-                                >
-                                  {etiquetaCantidad}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {totalTerminosUnicosNube > LIMITE_PALABRAS_NUBE && (
-                          <div className="pt-3 text-center">
-                            <span className="inline-block text-[11px] font-semibold text-slate-500 bg-white/80 border border-slate-200/70 px-3 py-0.5 rounded-full tabular-nums">
-                              Mostrando las {LIMITE_PALABRAS_NUBE} más recientes de{" "}
-                              {totalTerminosUnicosNube} términos únicos
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  ) : visualizacionActiva === "donut" ? (
-                    <div
-                      className={
-                        modoPresentacion
-                          ? "grid lg:grid-cols-12 gap-8 items-center py-2"
-                          : "grid sm:grid-cols-12 gap-5 items-center py-1"
-                      }
-                    >
-                      <div
-                        className={
-                          modoPresentacion
-                            ? "lg:col-span-5 flex flex-col items-center justify-center"
-                            : "sm:col-span-5 flex flex-col items-center justify-center"
-                        }
-                      >
-                        <div
-                          className={
-                            modoPresentacion
-                              ? "relative w-68 h-68 sm:w-76 sm:h-76 flex items-center justify-center"
-                              : "relative w-48 h-48 flex items-center justify-center"
-                          }
-                        >
-                          <svg
-                            viewBox={viewBoxDonut}
-                            className={
-                              modoPresentacion
-                                ? "w-68 h-68 sm:w-76 sm:h-76 -rotate-90"
-                                : "w-48 h-48 -rotate-90"
-                            }
-                          >
-                            <circle
-                              cx={centroDonut}
-                              cy={centroDonut}
-                              r={radioDonut}
-                              fill="none"
-                              stroke="#e2e8f0"
-                              strokeWidth={grosorDonut}
-                            />
-                            {totalVotosOpciones > 0 &&
-                              conteoOpciones.map((item) => {
-                                if (item.votos === 0) return null;
-                                const longitud =
-                                  (item.votos / totalVotosOpciones) *
-                                  circunferenciaDonut;
-                                const dashArray = `${longitud} ${circunferenciaDonut}`;
-                                const dashOffset = -acumuladoOffset;
-                                acumuladoOffset += longitud;
-                                return (
-                                  <circle
-                                    key={item.opcion}
-                                    cx={centroDonut}
-                                    cy={centroDonut}
-                                    r={radioDonut}
-                                    fill="none"
-                                    strokeLinecap="round"
-                                    stroke={
-                                      mostrarSolucionTest && item.esCorrecta
-                                        ? "#059669"
-                                        : item.color
-                                    }
-                                    strokeWidth={grosorDonut}
-                                    strokeDasharray={dashArray}
-                                    strokeDashoffset={dashOffset}
-                                    className="transition-all duration-300"
-                                  />
-                                );
-                              })}
-                          </svg>
-                          <div className="absolute text-center">
-                            <span
-                              className={
-                                modoPresentacion
-                                  ? "text-5xl font-black text-[#14284b] block leading-none tabular-nums"
-                                  : "text-3xl font-black text-[#14284b] block leading-none tabular-nums"
-                              }
-                            >
-                              {totalVotosOpciones}
-                            </span>
-                            <span className="text-xs font-bold text-slate-500 mt-1 block">
-                              {totalVotosOpciones === 1 ? "voto" : "votos"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div
-                        className={
-                          modoPresentacion
-                            ? "lg:col-span-7 space-y-3"
-                            : "sm:col-span-7 space-y-2"
-                        }
-                      >
-                        {conteoOpciones.map((item, idx) => {
-                          const pct =
-                            totalVotosOpciones > 0
-                              ? Math.round((item.votos / totalVotosOpciones) * 100)
-                              : 0;
-                          const destacarCorrecta =
-                            mostrarSolucionTest && item.esCorrecta;
-                          const colorBadge = destacarCorrecta ? "#059669" : item.color;
-
-                          return (
-                            <div
-                              key={item.opcion}
-                              className={`rounded-2xl border flex items-center justify-between gap-3 transition ${
-                                destacarCorrecta
-                                  ? "border-emerald-500 bg-emerald-50/80"
-                                  : modoPresentacion
-                                  ? "border-slate-200/80 bg-white/80 shadow-2xs"
-                                  : "border-slate-200 bg-slate-50/60"
-                              } ${modoPresentacion ? "px-5 py-3.5" : "px-3.5 py-2"}`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span
-                                  style={{ backgroundColor: colorBadge }}
-                                  className="w-3.5 h-3.5 rounded-full shrink-0"
-                                />
-                                <span
-                                  className={
-                                    modoPresentacion
-                                      ? "font-extrabold text-xl text-[#14284b] truncate"
-                                      : "font-bold text-xs sm:text-sm text-[#14284b] truncate"
-                                  }
-                                >
-                                  {idx + 1}. {item.opcion}
-                                </span>
-                                {destacarCorrecta && (
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
-                                    Correcta
-                                  </span>
-                                )}
-                              </div>
-                              {renderMetrica(item.votos, pct)}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className={modoPresentacion ? "space-y-3.5" : "space-y-2.5"}>
-                      {conteoOpciones.map((item, idx) => {
-                        const pct =
-                          totalVotosOpciones > 0
-                            ? Math.round((item.votos / totalVotosOpciones) * 100)
-                            : 0;
-                        const destacarCorrecta =
-                          mostrarSolucionTest && item.esCorrecta;
-                        const colorBarra = destacarCorrecta
-                          ? "#059669"
-                          : item.color;
-
-                        return (
-                          <div
-                            key={item.opcion}
-                            className={`rounded-2xl border transition space-y-2 ${
-                              destacarCorrecta
-                                ? "border-emerald-500 bg-emerald-50/80"
-                                : modoPresentacion
-                                ? "border-slate-200/80 bg-white/85 shadow-2xs"
-                                : "border-slate-200 bg-slate-50/60"
-                            } ${modoPresentacion ? "px-6 py-4" : "p-3"}`}
-                          >
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  style={{ backgroundColor: colorBarra }}
-                                  className={`rounded-full text-white font-extrabold flex items-center justify-center shrink-0 ${
-                                    modoPresentacion
-                                      ? "w-8 h-8 text-sm"
-                                      : "w-6 h-6 text-[11px]"
-                                  }`}
-                                >
-                                  {destacarCorrecta ? "✓" : idx + 1}
-                                </span>
-                                <span
-                                  className={
-                                    modoPresentacion
-                                      ? "font-extrabold text-xl text-[#14284b]"
-                                      : "font-bold text-xs sm:text-sm text-[#14284b]"
-                                  }
-                                >
-                                  {item.opcion}
-                                </span>
-                                {destacarCorrecta && (
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
-                                    Correcta
-                                  </span>
-                                )}
-                              </div>
-                              {renderMetrica(item.votos, pct)}
-                            </div>
-                            <div
-                              className={`w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200/60 ${
-                                modoPresentacion ? "h-4" : "h-2.5"
-                              }`}
-                            >
-                              <div
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: colorBarra,
-                                }}
-                                className="h-full rounded-full transition-all duration-300 ease-out"
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {comentariosRecibidos.length > 0 && (
-                    <div className="border-t border-slate-100 pt-3 space-y-2">
-                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                        Comentarios ({comentariosRecibidos.length})
-                      </h3>
-                      <div className="grid sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
-                        {comentariosRecibidos.map((item) => (
-                          <div
-                            key={item.id}
-                            className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 space-y-0.5"
-                          >
-                            <p className="text-xs font-bold text-[#7a1c2e]">
-                              {limpiarTextoVisible(item.valor)}
-                            </p>
-                            <p className="text-xs text-slate-700 leading-relaxed">
-                              “{limpiarTextoVisible(item.comentario ?? "")}”
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {modoPresentacion && (
-              <div
-                className={`flex items-center justify-between gap-4 px-2 text-slate-500 select-none shrink-0 ${
-                  esDiapositivaQr ? "pt-0" : "pt-1"
-                }`}
-              >
-                <div className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-xs border border-white/90 px-3.5 py-1.5 rounded-full shadow-2xs opacity-85 hover:opacity-100 transition">
-                  <img
-                    src="/logo-trixy.png"
-                    alt="TRIXY MENTOR"
-                    className="h-5 w-auto object-contain mix-blend-multiply"
-                  />
-                  <span className="text-xs font-extrabold tracking-wide text-[#14284b]">
-                    TRIXY MENTOR
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
-                    · Aula interactiva en vivo
-                  </span>
-                </div>
-
-                <span className="text-[11px] font-semibold text-slate-400">
-                  Sala {sala.codigo}
-                </span>
-              </div>
-            )}
-
-            {!modoPresentacion && (
-              <section className="bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#7a1c2e]">
-                      Enlace para estudiantes
-                    </span>
-                    <span className="text-xs font-black tracking-widest px-2 py-0.5 rounded-md bg-slate-100 text-[#14284b]">
-                      {sala.codigo}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 truncate">
-                    {enlaceEstudiante || `/estudiante?sala=${sala.codigo}`}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={copiarEnlaceEstudiante}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#14284b] transition"
-                  >
-                    {copiadoEnlace ? "✓ Copiado" : "Copiar"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMostrarQrModal(true)}
-                    className="px-3 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition"
-                  >
-                    QR grande
-                  </button>
-                </div>
-              </section>
-            )}
-          </div>
-
-          {!modoPresentacion && (
-            <form
-              onSubmit={handleGuardarPregunta}
-              className={`lg:col-span-5 bg-white p-5 rounded-2xl border shadow-2xs space-y-4 transition ${
-                estaEditando
-                  ? "border-amber-400 ring-2 ring-amber-200/60"
-                  : "border-slate-200"
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                <div className="min-w-0">
-                  <h2 className="text-base font-extrabold text-[#14284b]">
-                    {estaEditando
-                      ? `Editar pregunta #${indiceEditando + 1}`
-                      : "Nueva pregunta"}
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {estaEditando && (
-                    <button
-                      type="button"
-                      onClick={() => limpiarFormularioPregunta()}
-                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100"
-                    >
-                      Cancelar
-                    </button>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={guardandoSlide}
-                    className={`py-1.5 px-3.5 rounded-xl text-white text-xs font-bold transition disabled:opacity-60 ${
-                      estaEditando
-                        ? "bg-[#14284b] hover:bg-[#0d1b33]"
-                        : "bg-[#7a1c2e] hover:bg-[#5e1322]"
-                    }`}
-                  >
-                    {guardandoSlide
-                      ? "Guardando..."
-                      : estaEditando
-                      ? "Guardar cambios"
-                      : "+ Agregar pregunta"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => cambiarTipoPregunta("test")}
-                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                    tipo === "test"
-                      ? "bg-[#14284b] text-white border-[#14284b]"
-                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold leading-none">
-                    <span
-                      className={`w-4 h-4 rounded-xs inline-flex items-center justify-center ${
-                        tipo === "test"
-                          ? "bg-emerald-500 text-white"
-                          : "bg-emerald-100 text-emerald-700"
-                      }`}
-                    >
-                      ✓
-                    </span>
-                    <span
-                      className={`w-4 h-4 rounded-xs inline-flex items-center justify-center ${
-                        tipo === "test"
-                          ? "bg-rose-500 text-white"
-                          : "bg-rose-100 text-rose-700"
-                      }`}
-                    >
-                      ×
-                    </span>
-                  </span>
-                  <span>Tipo test</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => cambiarTipoPregunta("opcion")}
-                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                    tipo === "opcion"
-                      ? "bg-[#14284b] text-white border-[#14284b]"
-                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                  }`}
-                >
-                  <svg
-                    className="w-4 h-4 shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <circle cx="5" cy="7" r="1.5" fill="currentColor" stroke="none" />
-                    <line x1="10" y1="7" x2="19" y2="7" />
-                    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
-                    <line x1="10" y1="12" x2="19" y2="12" />
-                    <circle cx="5" cy="17" r="1.5" fill="currentColor" stroke="none" />
-                    <line x1="10" y1="17" x2="19" y2="17" />
-                  </svg>
-                  <span>Encuesta</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => cambiarTipoPregunta("nube")}
-                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                    tipo === "nube"
-                      ? "bg-[#14284b] text-white border-[#14284b]"
-                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                  }`}
-                >
-                  <svg
-                    className="w-4 h-4 shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.1"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
-                    <path d="M9.5 14h5" />
-                  </svg>
-                  <span>Nube</span>
-                </button>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Título de la pregunta
-                  </label>
-                  {objetivoVoz && (
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#7a1c2e]">
-                      <span className="w-2 h-2 rounded-full bg-rose-600" />
-                      Escuchando...
-                    </span>
-                  )}
-                </div>
-
-                <div
-                  className={`flex items-center rounded-xl border bg-white pr-1.5 transition ${
-                    objetivoVoz === "enunciado"
-                      ? "border-[#7a1c2e] ring-2 ring-[#7a1c2e]/20"
-                      : "border-slate-300 focus-within:border-[#7a1c2e]"
-                  }`}
-                >
-                  <input
-                    type="text"
-                    value={enunciado}
-                    onChange={(e) => setEnunciado(e.target.value)}
-                    placeholder="Escribe aquí tu pregunta"
-                    className="flex-1 bg-transparent pl-3 pr-2 py-2 text-sm text-[#14284b] focus:outline-none min-w-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={alternarDictadoPregunta}
-                    title={
-                      objetivoVoz === "enunciado"
-                        ? "Detener dictado por voz"
-                        : "Dictar pregunta con el micrófono"
-                    }
-                    aria-label={
-                      objetivoVoz === "enunciado"
-                        ? "Detener dictado por voz"
-                        : "Dictar pregunta con el micrófono"
-                    }
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition shrink-0 ${
-                      objetivoVoz === "enunciado"
-                        ? "bg-[#7a1c2e] text-white"
-                        : "text-slate-500 hover:text-[#14284b] hover:bg-slate-100"
-                    }`}
-                  >
-                    <IconoMicrofono className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {avisoVoz && (
-                  <p className="text-[11px] font-medium text-amber-700 mt-1">
-                    {avisoVoz}
-                  </p>
-                )}
-              </div>
-
-              {(tipo === "opcion" || tipo === "test") && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-bold text-slate-700">
-                      Respuestas
-                    </label>
-                    <span className="text-[11px] font-semibold text-slate-500">
-                      {tipo === "test"
-                        ? "Marca ✓ en la opción correcta"
-                        : "Opciones de votación libre"}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {elecciones.map((el, idx) => {
-                      const dictandoEsta = objetivoVoz === el.id;
-                      return (
-                        <div key={el.id} className="flex items-center gap-1.5">
-                          <div
-                            className={`flex-1 flex items-center rounded-xl border px-2.5 py-1 gap-1.5 min-w-0 transition ${
-                              dictandoEsta
-                                ? "border-[#7a1c2e] bg-white ring-2 ring-[#7a1c2e]/20"
-                                : "border-slate-300 bg-slate-50/60 focus-within:bg-white focus-within:border-[#7a1c2e]"
-                            }`}
-                          >
-                            <span className="text-[11px] font-extrabold text-slate-400 shrink-0">
-                              {idx + 1}.
-                            </span>
-                            <input
-                              type="text"
-                              value={el.texto}
-                              onChange={(e) =>
-                                actualizarTextoEleccion(el.id, e.target.value)
-                              }
-                              placeholder={`Elección ${idx + 1}...`}
-                              className="flex-1 bg-transparent py-0.5 text-sm text-[#14284b] focus:outline-none min-w-0"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => alternarDictadoEleccion(el.id, el.texto)}
-                              title={
-                                dictandoEsta
-                                  ? "Detener dictado en esta elección"
-                                  : `Dictar elección ${idx + 1}`
-                              }
-                              aria-label={
-                                dictandoEsta
-                                  ? "Detener dictado en esta elección"
-                                  : `Dictar elección ${idx + 1}`
-                              }
-                              className={`w-7 h-7 rounded-lg flex items-center justify-center transition shrink-0 ${
-                                dictandoEsta
-                                  ? "bg-[#7a1c2e] text-white"
-                                  : "text-slate-400 hover:text-[#14284b] hover:bg-slate-100"
-                              }`}
-                            >
-                              <IconoMicrofono className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          {tipo === "test" && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setElecciones((prev) =>
-                                    prev.map((item) =>
-                                      item.id === el.id
-                                        ? { ...item, correcta: true }
-                                        : item
-                                    )
-                                  )
-                                }
-                                title="Marcar como respuesta correcta"
-                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                                  el.correcta
-                                    ? "bg-emerald-600 text-white border-emerald-600"
-                                    : "bg-white text-emerald-700 border-slate-300 hover:border-emerald-500"
-                                }`}
-                              >
-                                ✓
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setElecciones((prev) =>
-                                    prev.map((item) =>
-                                      item.id === el.id
-                                        ? { ...item, correcta: false }
-                                        : item
-                                    )
-                                  )
-                                }
-                                title="Marcar como respuesta incorrecta"
-                                className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                                  !el.correcta
-                                    ? "bg-rose-600 text-white border-rose-600"
-                                    : "bg-white text-rose-700 border-slate-300 hover:border-rose-500"
-                                }`}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          )}
-
-                          {elecciones.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() => quitarFilaEleccion(el.id)}
-                              title="Quitar elección"
-                              className="px-2 py-1.5 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
-                            >
-                              ×
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={agregarFilaEleccion}
-                    className="w-full py-1.5 px-3 rounded-xl border border-dashed border-slate-300 hover:border-[#14284b] text-xs font-bold text-[#14284b] bg-slate-50/50 hover:bg-slate-100/70 transition"
-                  >
-                    + Nueva elección
-                  </button>
-                </div>
-              )}
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
-                {(tipo === "opcion" || tipo === "test") && (
-                  <>
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                        Visualización
-                      </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfigNueva((prev) => ({
-                              ...prev,
-                              visualizacion: "barras",
-                            }))
-                          }
-                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                            configNueva.visualizacion === "barras"
-                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                          }`}
-                        >
-                          <svg
-                            className="w-4 h-4 shrink-0"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <rect x="4" y="10" width="3.5" height="9" rx="1" />
-                            <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
-                            <rect x="16.5" y="13" width="3.5" height="6" rx="1" />
-                          </svg>
-                          <span>Barras</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfigNueva((prev) => ({
-                              ...prev,
-                              visualizacion: "donut",
-                            }))
-                          }
-                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                            configNueva.visualizacion === "donut"
-                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                          }`}
-                        >
-                          <svg
-                            className="w-4 h-4 shrink-0"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <circle cx="12" cy="12" r="7.5" />
-                            <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
-                          </svg>
-                          <span>Donut</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfigNueva((prev) => ({
-                              ...prev,
-                              visualizacion: "nube",
-                            }))
-                          }
-                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-1 ${
-                            configNueva.visualizacion === "nube"
-                              ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                              : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                          }`}
-                        >
-                          <svg
-                            className="w-4 h-4 shrink-0"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
-                            <path d="M9.5 14h5" />
-                          </svg>
-                          <span>Nube</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                        Cifras
-                      </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: "porcentaje", label: "%" },
-                            { id: "conteo", label: "Conteo" },
-                            { id: "ambos", label: "Ambos" },
-                          ] as const
-                        ).map((m) => {
-                          const activo = modoMetricasNueva === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => setModoMetricasNueva(m.id)}
-                              className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition ${
-                                activo
-                                  ? "bg-white text-[#14284b] border-[#14284b] shadow-2xs"
-                                  : "bg-slate-100/80 text-slate-600 border-slate-200 hover:bg-white"
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                <div className="divide-y divide-slate-200/70">
-                  {(tipo === "opcion" || tipo === "test") && (
-                    <div className="py-1.5 flex items-center justify-between gap-3">
-                      <span className="text-xs font-bold text-[#14284b]">
-                        Respuestas múltiples
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={configNueva.respuestasMultiples}
-                        onClick={() =>
-                          setConfigNueva((prev) => ({
-                            ...prev,
-                            respuestasMultiples: !prev.respuestasMultiples,
-                          }))
-                        }
-                        className={`w-10 h-5 rounded-full transition p-0.5 shrink-0 ${
-                          configNueva.respuestasMultiples
-                            ? "bg-[#14284b]"
-                            : "bg-slate-300"
-                        }`}
-                      >
-                        <span
-                          className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                            configNueva.respuestasMultiples
-                              ? "translate-x-5"
-                              : "translate-x-0"
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="py-1.5 flex items-center justify-between gap-3">
-                    <span className="text-xs font-bold text-[#14284b]">
-                      Permitir comentarios
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={configNueva.permitirComentarios}
-                      onClick={() =>
-                        setConfigNueva((prev) => ({
-                          ...prev,
-                          permitirComentarios: !prev.permitirComentarios,
-                        }))
-                      }
-                      className={`w-10 h-5 rounded-full transition p-0.5 shrink-0 ${
-                        configNueva.permitirComentarios
-                          ? "bg-[#14284b]"
-                          : "bg-slate-300"
-                      }`}
-                    >
-                      <span
-                        className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                          configNueva.permitirComentarios
-                            ? "translate-x-5"
-                            : "translate-x-0"
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
-
-      {mostrarQrModal && (
-        <div
-          onClick={() => setMostrarQrModal(false)}
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl border border-slate-200 shadow-xl max-w-sm w-full p-6 text-center space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-[#7a1c2e]">
-                Unirse a la clase
-              </span>
-              <button
-                type="button"
-                onClick={() => setMostrarQrModal(false)}
-                className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100"
-              >
-                Cerrar
-              </button>
-            </div>
-
-            <div className="text-4xl font-black tracking-widest text-[#14284b]">
-              {sala.codigo}
-            </div>
-
-            {qrUrl && (
-              <div className="relative inline-flex items-center justify-center rounded-2xl border border-slate-200 p-3 bg-white mx-auto">
-                <img
-                  src={qrUrl}
-                  alt={`QR de la sala ${sala.codigo}`}
-                  className="w-48 h-48 rounded-xl block"
-                />
-                <div className="w-10 h-10 rounded-full bg-white border-2 border-[#14284b] shadow-xs flex items-center justify-center overflow-hidden absolute">
-                  <img
-                    src="/trixy-qr.jpg"
-                    alt="Símbolo TRIXY MENTOR"
-                    className="w-7 h-7 object-contain mix-blend-multiply"
-                  />
-                </div>
-              </div>
-            )}
-
-            <p className="text-xs text-slate-500 break-all">
-              Enlace directo:{" "}
-              <Link
-                href={`/estudiante?sala=${sala.codigo}`}
-                target="_blank"
-                className="text-[#7a1c2e] font-semibold underline"
-              >
-                {enlaceEstudiante}
-              </Link>
-            </p>
-          </div>
-        </div>
-      )}
-    </main>
-  );
-}
+                    <div className="relative inline-flex items-center justify-center rounded-2xl border-2 border-[#7a1c2e]/20 p-2.5 bg-white shadow-sm
