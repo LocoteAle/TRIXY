@@ -1,6 +1,7 @@
 "use client";
 
 import { supabase } from "@/lib/supabase";
+import type { TemaId } from "@/lib/temas";
 
 export type TipoPregunta = "nube" | "opcion" | "test";
 export type TipoVisualizacion = "barras" | "donut" | "nube";
@@ -75,6 +76,7 @@ export type Sala = {
   docenteId: string | null;
   creadaEn: number;
   controlToken: string;
+  tema: TemaId;
   pregunta: PreguntaActiva | null;
   respuestas: Respuesta[];
   historialPreguntas: PreguntaHistorial[];
@@ -103,6 +105,18 @@ function generarTokenControl(): string {
     .slice(2, 10)}`;
 }
 
+function normalizarTema(raw: unknown): TemaId {
+  if (
+    raw === "institucional" ||
+    raw === "clinico" ||
+    raw === "congreso" ||
+    raw === "noche"
+  ) {
+    return raw;
+  }
+  return "institucional";
+}
+
 function normalizarCarpeta(raw: unknown): string {
   const txt = typeof raw === "string" ? raw.trim() : "";
   if (!txt || txt.toLowerCase() === "general") return "";
@@ -111,9 +125,7 @@ function normalizarCarpeta(raw: unknown): string {
 
 function normalizarListaStrings(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .map((v) => String(v ?? "").trim())
-    .filter(Boolean);
+  return raw.map((v) => String(v ?? "").trim()).filter(Boolean);
 }
 
 function normalizarConfig(
@@ -211,6 +223,7 @@ function extraerSlidesYActiva(
   historialPreguntas: PreguntaHistorial[];
   esperandoQr: boolean;
   controlToken: string;
+  tema: TemaId;
 } {
   const historialPreguntas: PreguntaHistorial[] = Array.isArray(
     rawPregunta?._historial
@@ -224,6 +237,7 @@ function extraerSlidesYActiva(
     rawPregunta._controlToken.trim()
       ? rawPregunta._controlToken.trim()
       : "";
+  const tema = normalizarTema(rawPregunta?._tema);
 
   let slides: SlidePregunta[] = Array.isArray(rawPregunta?._slides)
     ? (rawPregunta._slides as Record<string, unknown>[]).map((s) => {
@@ -315,6 +329,7 @@ function extraerSlidesYActiva(
       historialPreguntas,
       esperandoQr,
       controlToken,
+      tema,
     };
   }
 
@@ -325,6 +340,7 @@ function extraerSlidesYActiva(
     historialPreguntas,
     esperandoQr,
     controlToken,
+    tema,
   };
 }
 
@@ -334,7 +350,8 @@ function construirPayloadPregunta(
   slideIndex: number,
   historialPreguntas: PreguntaHistorial[],
   esperandoQr = false,
-  controlToken = ""
+  controlToken = "",
+  tema: TemaId = "institucional"
 ) {
   return {
     ...(preguntaActual ?? {}),
@@ -342,6 +359,7 @@ function construirPayloadPregunta(
     _slideIndex: slideIndex,
     _historial: historialPreguntas,
     _esperandoQr: esperandoQr,
+    _tema: tema,
     ...(controlToken ? { _controlToken: controlToken } : {}),
   };
 }
@@ -392,6 +410,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     historialPreguntas,
     esperandoQr,
     controlToken,
+    tema,
   } = extraerSlidesYActiva(rawPregunta, respuestasTabla);
 
   const activaSlide = slides[slideIndex];
@@ -408,6 +427,7 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
       ? new Date(String(filaSala.creada_en)).getTime()
       : Date.now(),
     controlToken,
+    tema,
     pregunta: preguntaActual,
     respuestas: respuestasActivas,
     historialPreguntas,
@@ -416,6 +436,33 @@ async function armarSalaCompleta(codigo: string): Promise<Sala | null> {
     esperandoQr,
     participantesConectados: 0,
   };
+}
+
+export async function cambiarTemaSala(
+  codigo: string,
+  nuevoTema: TemaId
+): Promise<Sala | null> {
+  const codigoLimpio = codigo.trim().toUpperCase();
+  const actual = await armarSalaCompleta(codigoLimpio);
+  if (!actual) return null;
+
+  const { error } = await supabase
+    .from("salas")
+    .update({
+      pregunta: construirPayloadPregunta(
+        actual.pregunta,
+        actual.slides,
+        actual.slideIndex,
+        actual.historialPreguntas,
+        actual.esperandoQr,
+        actual.controlToken,
+        nuevoTema
+      ),
+    })
+    .eq("codigo", codigoLimpio);
+
+  if (error) return null;
+  return { ...actual, tema: nuevoTema };
 }
 
 export async function asegurarTokenControlSala(
@@ -439,7 +486,8 @@ export async function asegurarTokenControlSala(
         actual.slideIndex,
         actual.historialPreguntas,
         actual.esperandoQr,
-        nuevoToken
+        nuevoToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -513,7 +561,8 @@ export async function establecerEstadoQrSala(
         actual.slideIndex,
         actual.historialPreguntas,
         esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -545,6 +594,7 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
       historialPreguntas,
       esperandoQr,
       controlToken,
+      tema,
     } = extraerSlidesYActiva(rawPregunta, []);
 
     return {
@@ -556,6 +606,7 @@ export async function listarSalasDocente(docenteId: string): Promise<Sala[]> {
         ? new Date(String(fila.creada_en)).getTime()
         : Date.now(),
       controlToken,
+      tema,
       pregunta: preguntaActual,
       respuestas: [],
       historialPreguntas,
@@ -581,7 +632,8 @@ export async function crearSala(
     -1,
     [],
     false,
-    controlToken
+    controlToken,
+    "institucional"
   );
 
   for (let intento = 0; intento < 8; intento++) {
@@ -609,6 +661,7 @@ export async function crearSala(
           docenteId: docenteId ?? null,
           creadaEn: Date.now(),
           controlToken,
+          tema: "institucional",
           pregunta: null,
           respuestas: [],
           historialPreguntas: [],
@@ -636,6 +689,7 @@ export async function crearSala(
     docenteId: docenteId ?? null,
     creadaEn: Date.now(),
     controlToken,
+    tema: "institucional",
     pregunta: null,
     respuestas: [],
     historialPreguntas: [],
@@ -735,7 +789,8 @@ export async function agregarSlide(
         nuevoIndice,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -811,7 +866,8 @@ export async function editarSlideSala(
         indiceActivo,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -871,7 +927,8 @@ export async function seleccionarSlide(
         nuevoIndice,
         actual.historialPreguntas,
         false,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -910,7 +967,8 @@ export async function eliminarSlide(
           -1,
           actual.historialPreguntas,
           actual.esperandoQr,
-          actual.controlToken
+          actual.controlToken,
+          actual.tema
         ),
       })
       .eq("codigo", codigoLimpio);
@@ -944,7 +1002,8 @@ export async function eliminarSlide(
         nuevoIndice,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1019,7 +1078,8 @@ export async function reordenarSlides(
         nuevoIndiceActivo,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1088,7 +1148,8 @@ export async function cerrarPregunta(codigo: string): Promise<Sala | null> {
         actual.slideIndex,
         actual.historialPreguntas,
         false,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1114,9 +1175,7 @@ export async function alternarRevelarTestSala(
   };
 
   const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, revelarTest: nuevoValor }
-      : s
+    idx === actual.slideIndex ? { ...s, revelarTest: nuevoValor } : s
   );
 
   const { error } = await supabase
@@ -1128,7 +1187,8 @@ export async function alternarRevelarTestSala(
         actual.slideIndex,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1165,9 +1225,7 @@ export async function alternarPalabraOcultaSala(
   };
 
   const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, palabrasOcultas: nuevasOcultas }
-      : s
+    idx === actual.slideIndex ? { ...s, palabrasOcultas: nuevasOcultas } : s
   );
 
   const { error } = await supabase
@@ -1179,7 +1237,8 @@ export async function alternarPalabraOcultaSala(
         actual.slideIndex,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1216,9 +1275,7 @@ export async function alternarComentarioOcultoSala(
   };
 
   const slidesActualizados = actual.slides.map((s, idx) =>
-    idx === actual.slideIndex
-      ? { ...s, comentariosOcultos: nuevosOcultos }
-      : s
+    idx === actual.slideIndex ? { ...s, comentariosOcultos: nuevosOcultos } : s
   );
 
   const { error } = await supabase
@@ -1230,7 +1287,8 @@ export async function alternarComentarioOcultoSala(
         actual.slideIndex,
         actual.historialPreguntas,
         actual.esperandoQr,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1289,7 +1347,8 @@ export async function resetearRespuestas(codigo: string): Promise<Sala | null> {
         actual.slideIndex,
         actual.historialPreguntas,
         false,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
@@ -1374,7 +1433,8 @@ export async function enviarRespuesta(
         actual.slideIndex,
         actual.historialPreguntas,
         false,
-        actual.controlToken
+        actual.controlToken,
+        actual.tema
       ),
     })
     .eq("codigo", codigoLimpio);
