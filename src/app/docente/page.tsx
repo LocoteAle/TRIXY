@@ -62,7 +62,6 @@ interface ReconocimientoVozInstancia {
 type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
 
 const LIMITE_PALABRAS_NUBE = 50;
-const ANGULO_AUREO = 2.399963229728653;
 
 function limpiarTextoVisible(texto: string): string {
   return texto
@@ -138,7 +137,6 @@ async function persistirTituloSalaEnSupabase(
 }
 
 export default function DocentePage() {
-  // Autenticación
   const [usuario, setUsuario] = useState<User | null>(null);
   const [verificandoAuth, setVerificandoAuth] = useState(true);
   const [modoRegistro, setModoRegistro] = useState(false);
@@ -148,7 +146,6 @@ export default function DocentePage() {
   const [mensajeAuth, setMensajeAuth] = useState("");
   const [enviandoAuth, setEnviandoAuth] = useState(false);
 
-  // Historial y carpetas estilo Drive
   const [historial, setHistorial] = useState<Sala[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
   const [carpetasExtra, setCarpetasExtra] = useState<string[]>([]);
@@ -159,13 +156,11 @@ export default function DocentePage() {
   const [eliminandoCodigo, setEliminandoCodigo] = useState<string | null>(null);
   const [abriendoCodigo, setAbriendoCodigo] = useState<string | null>(null);
 
-  // Edición rápida del nombre
   const [editandoNombreCodigo, setEditandoNombreCodigo] = useState<string | null>(null);
   const [borradorNombreClase, setBorradorNombreClase] = useState("");
   const [guardandoNombreCodigo, setGuardandoNombreCodigo] = useState<string | null>(null);
   const [avisoListaClases, setAvisoListaClases] = useState("");
 
-  // Clase activa, presentación, control remoto y slides
   const [sala, setSala] = useState<Sala | null>(null);
   const [conectadosVivo, setConectadosVivo] = useState<number>(0);
   const [modoPresentacion, setModoPresentacion] = useState(false);
@@ -1358,86 +1353,108 @@ export default function DocentePage() {
     }
   };
 
-  const { itemsEspiralNube, totalTerminosUnicosNube, ocultasNube } = useMemo(() => {
-    if (!sala?.pregunta) {
-      return {
-        itemsEspiralNube: [],
-        totalTerminosUnicosNube: 0,
-        ocultasNube: [] as string[],
-      };
-    }
-
-    const ocultasSet = new Set(sala.pregunta.palabrasOcultas ?? []);
-
-    if (sala.pregunta.tipo === "nube") {
-      const agrupados = new Map<string, { textoVisible: string; cantidad: number }>();
-      const ordenReciente: string[] = [];
-
-      for (let i = sala.respuestas.length - 1; i >= 0; i--) {
-        const visible = formatearEtiquetaNube(sala.respuestas[i].valor);
-        if (!visible) continue;
-        const claveNorm = visible.toLowerCase();
-        if (ocultasSet.has(claveNorm)) continue;
-
-        const existente = agrupados.get(claveNorm);
-        if (!existente) {
-          ordenReciente.push(claveNorm);
-          agrupados.set(claveNorm, { textoVisible: visible, cantidad: 1 });
-        } else {
-          existente.cantidad += 1;
-        }
+  // NUBE DE PALABRAS ESCALADA POR FRECUENCIA REAL DE VOTOS (NO POR ORDEN DE LLEGADA)
+  const { itemsNube, maxCantidadNube, totalTerminosUnicosNube, ocultasNube } =
+    useMemo(() => {
+      if (!sala?.pregunta) {
+        return {
+          itemsNube: [],
+          maxCantidadNube: 1,
+          totalTerminosUnicosNube: 0,
+          ocultasNube: [] as string[],
+        };
       }
 
-      const totalRespVisibles = Array.from(agrupados.values()).reduce(
-        (acc, v) => acc + v.cantidad,
-        0
-      );
-      const items = ordenReciente.slice(0, LIMITE_PALABRAS_NUBE).map((claveNorm, idx) => {
-        const info = agrupados.get(claveNorm)!;
-        const pct =
-          totalRespVisibles > 0
-            ? Math.round((info.cantidad / totalRespVisibles) * 100)
-            : 0;
+      const ocultasSet = new Set(sala.pregunta.palabrasOcultas ?? []);
+
+      if (sala.pregunta.tipo === "nube") {
+        const agrupados = new Map<string, { textoVisible: string; cantidad: number }>();
+        const ordenAparicion: string[] = [];
+
+        for (let i = sala.respuestas.length - 1; i >= 0; i--) {
+          const visible = formatearEtiquetaNube(sala.respuestas[i].valor);
+          if (!visible) continue;
+          const claveNorm = visible.toLowerCase();
+          if (ocultasSet.has(claveNorm)) continue;
+
+          const existente = agrupados.get(claveNorm);
+          if (!existente) {
+            ordenAparicion.push(claveNorm);
+            agrupados.set(claveNorm, { textoVisible: visible, cantidad: 1 });
+          } else {
+            existente.cantidad += 1;
+          }
+        }
+
+        const totalRespVisibles = Array.from(agrupados.values()).reduce(
+          (acc, v) => acc + v.cantidad,
+          0
+        );
+
+        const ordenadosPorFrecuencia = ordenAparicion
+          .map((claveNorm) => {
+            const info = agrupados.get(claveNorm)!;
+            const pct =
+              totalRespVisibles > 0
+                ? Math.round((info.cantidad / totalRespVisibles) * 100)
+                : 0;
+            return {
+              clave: claveNorm,
+              texto: info.textoVisible,
+              cantidad: info.cantidad,
+              pct,
+            };
+          })
+          .sort((a, b) => b.cantidad - a.cantidad)
+          .slice(0, LIMITE_PALABRAS_NUBE);
+
+        // Intercalar centro hacia afuera para que las palabras más votadas queden al centro
+        const dispuestos: typeof ordenadosPorFrecuencia = [];
+        for (let i = 0; i < ordenadosPorFrecuencia.length; i++) {
+          if (i % 2 === 0) {
+            dispuestos.push(ordenadosPorFrecuencia[i]);
+          } else {
+            dispuestos.unshift(ordenadosPorFrecuencia[i]);
+          }
+        }
+
+        const maxCant = ordenadosPorFrecuencia[0]?.cantidad ?? 1;
+
         return {
-          clave: claveNorm,
-          texto: info.textoVisible,
-          cantidad: info.cantidad,
-          pct,
-          recenciaIdx: idx,
+          itemsNube: dispuestos,
+          maxCantidadNube: Math.max(1, maxCant),
+          totalTerminosUnicosNube: ordenAparicion.length,
+          ocultasNube: Array.from(ocultasSet),
         };
-      });
+      }
+
+      const votosMap = new Map<string, number>();
+      for (const r of sala.respuestas) {
+        const clave = limpiarTextoVisible(r.valor.trim()).toLowerCase();
+        if (!clave) continue;
+        votosMap.set(clave, (votosMap.get(clave) ?? 0) + 1);
+      }
+
+      const totalVotos = sala.respuestas.length;
+      const items = sala.pregunta.opciones
+        .map((op) => {
+          const texto = limpiarTextoVisible(op);
+          const clave = texto.toLowerCase();
+          const cantidad = votosMap.get(clave) ?? 0;
+          const pct = totalVotos > 0 ? Math.round((cantidad / totalVotos) * 100) : 0;
+          return { clave, texto, cantidad, pct };
+        })
+        .filter((item) => item.cantidad > 0);
+
+      const maxCant = items.reduce((m, it) => Math.max(m, it.cantidad), 1);
 
       return {
-        itemsEspiralNube: items,
-        totalTerminosUnicosNube: ordenReciente.length,
-        ocultasNube: Array.from(ocultasSet),
+        itemsNube: items.slice(0, LIMITE_PALABRAS_NUBE),
+        maxCantidadNube: Math.max(1, maxCant),
+        totalTerminosUnicosNube: items.length,
+        ocultasNube: [] as string[],
       };
-    }
-
-    const votosMap = new Map<string, number>();
-    for (const r of sala.respuestas) {
-      const clave = limpiarTextoVisible(r.valor.trim()).toLowerCase();
-      if (!clave) continue;
-      votosMap.set(clave, (votosMap.get(clave) ?? 0) + 1);
-    }
-
-    const totalVotos = sala.respuestas.length;
-    const items = sala.pregunta.opciones
-      .map((op, idx) => {
-        const texto = limpiarTextoVisible(op);
-        const clave = texto.toLowerCase();
-        const cantidad = votosMap.get(clave) ?? 0;
-        const pct = totalVotos > 0 ? Math.round((cantidad / totalVotos) * 100) : 0;
-        return { clave, texto, cantidad, pct, recenciaIdx: idx };
-      })
-      .filter((item) => item.cantidad > 0);
-
-    return {
-      itemsEspiralNube: items.slice(0, LIMITE_PALABRAS_NUBE),
-      totalTerminosUnicosNube: items.length,
-      ocultasNube: [] as string[],
-    };
-  }, [sala]);
+    }, [sala]);
 
   const conteoOpciones = useMemo(() => {
     if (!sala?.pregunta || sala.pregunta.tipo === "nube") return [];
@@ -1913,7 +1930,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN CON 4 TEMAS VISUALES)
+  // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN CON TEMAS VISUALES REALES)
   const tituloClaseLimpio = limpiarTextoVisible(sala.titulo);
   const editandoNombreEnSala =
     !modoPresentacion && editandoNombreCodigo === sala.codigo;
@@ -1940,12 +1957,11 @@ export default function DocentePage() {
   const circunferenciaDonut = 2 * Math.PI * radioDonut;
   let acumuladoOffset = 0;
 
-  const totalEspiral = itemsEspiralNube.length;
+  const esTemaOscuroEnProyeccion = modoPresentacion && temaActivo.esOscuro;
 
   const renderMetrica = (votos: number, pct: number) => {
     const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
-    const colorTexto =
-      modoPresentacion && temaActivo.esOscuro ? "text-white" : "text-[#14284b]";
+    const colorTexto = esTemaOscuroEnProyeccion ? "text-white" : "text-[#14284b]";
 
     if (modoMetricasVista === "porcentaje") {
       return (
@@ -2003,8 +2019,8 @@ export default function DocentePage() {
       className={
         modoPresentacion
           ? esDiapositivaQr
-            ? `fixed inset-0 z-40 h-screen w-screen overflow-hidden ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-3 sm:px-8 sm:py-4 flex flex-col relative transition-colors duration-300`
-            : `fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative transition-colors duration-300`
+            ? `fixed inset-0 z-40 h-screen w-screen overflow-hidden ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-3 sm:px-8 sm:py-4 flex flex-col relative transition-all duration-300`
+            : `fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative transition-all duration-300`
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
@@ -2103,12 +2119,7 @@ export default function DocentePage() {
                 </>
               )}
               <span
-                style={{
-                  backgroundColor: `${temaActivo.acentoHex}18`,
-                  color: temaActivo.acentoHex,
-                  borderColor: `${temaActivo.acentoHex}30`,
-                }}
-                className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg border shrink-0"
+                className={`text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg shrink-0 ${temaActivo.badgeSala}`}
               >
                 {sala.codigo}
               </span>
@@ -2121,12 +2132,16 @@ export default function DocentePage() {
               role="group"
               aria-label="Tema visual"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border ${
-                modoPresentacion && temaActivo.esOscuro
-                  ? "bg-slate-800/80 border-slate-700"
+                esTemaOscuroEnProyeccion
+                  ? "bg-white/10 border-white/15"
                   : "bg-slate-50 border-slate-200"
               }`}
             >
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 hidden md:inline">
+              <span
+                className={`text-[10px] font-extrabold uppercase tracking-wider hidden md:inline ${
+                  esTemaOscuroEnProyeccion ? "text-slate-300" : "text-slate-400"
+                }`}
+              >
                 Tema
               </span>
               {(Object.keys(TEMAS_TRIXY) as TemaId[]).map((id) => {
@@ -2141,6 +2156,8 @@ export default function DocentePage() {
                     className={`px-2 py-0.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
                       activo
                         ? "bg-white text-[#14284b] shadow-2xs ring-1 ring-slate-300"
+                        : esTemaOscuroEnProyeccion
+                        ? "text-slate-300 hover:text-white"
                         : "text-slate-500 hover:text-slate-800"
                     }`}
                   >
@@ -2156,7 +2173,7 @@ export default function DocentePage() {
               })}
             </div>
 
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               {conectadosVivo} en vivo
             </span>
@@ -2184,7 +2201,7 @@ export default function DocentePage() {
               <button
                 type="button"
                 onClick={salirPresentacion}
-                className="px-3.5 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition whitespace-nowrap"
+                className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white border border-white/15 text-xs font-bold transition whitespace-nowrap"
               >
                 Salir (Esc)
               </button>
@@ -2380,16 +2397,14 @@ export default function DocentePage() {
             >
               <div
                 className={`flex flex-wrap items-center justify-between gap-2 border-b shrink-0 ${
-                  modoPresentacion && temaActivo.esOscuro
-                    ? "border-slate-800"
-                    : "border-slate-100"
+                  esTemaOscuroEnProyeccion ? "border-white/10" : "border-slate-100"
                 } ${esDiapositivaQr ? "pb-2" : "pb-3"}`}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className={`text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
-                      modoPresentacion && temaActivo.esOscuro
-                        ? "bg-slate-800 text-slate-200"
+                      esTemaOscuroEnProyeccion
+                        ? "bg-white/10 text-white"
                         : "bg-[#14284b]/10 text-[#14284b]"
                     }`}
                   >
@@ -2404,13 +2419,13 @@ export default function DocentePage() {
                     <span
                       className={`text-[11px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
                         sala.pregunta.abierta
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-slate-200 text-slate-700"
+                          ? "bg-emerald-500/20 text-emerald-600"
+                          : "bg-slate-500/20 text-slate-400"
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          sala.pregunta.abierta ? "bg-emerald-600" : "bg-slate-500"
+                          sala.pregunta.abierta ? "bg-emerald-500" : "bg-slate-400"
                         }`}
                       />
                       {sala.pregunta.abierta ? "En vivo" : "Cerrada"}
@@ -2420,8 +2435,8 @@ export default function DocentePage() {
                   {!esDiapositivaQr && (
                     <span
                       style={{
-                        color: temaActivo.acentoHex,
-                        backgroundColor: `${temaActivo.acentoHex}14`,
+                        color: esTemaOscuroEnProyeccion ? "#ffffff" : temaActivo.acentoHex,
+                        backgroundColor: `${temaActivo.acentoHex}22`,
                       }}
                       className="text-xs font-extrabold px-2.5 py-0.5 rounded-full ml-1 tabular-nums"
                     >
@@ -2442,7 +2457,6 @@ export default function DocentePage() {
                         type="button"
                         onClick={() => setVisualizacionVista("donut")}
                         title="Gráfico Donut"
-                        aria-label="Gráfico Donut"
                         className={`p-1.5 rounded-lg transition ${
                           visualizacionVista === "donut"
                             ? "bg-white text-[#14284b] shadow-2xs"
@@ -2455,9 +2469,6 @@ export default function DocentePage() {
                           fill="none"
                           stroke="currentColor"
                           strokeWidth="2.4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
                         >
                           <circle cx="12" cy="12" r="7.5" />
                           <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
@@ -2468,7 +2479,6 @@ export default function DocentePage() {
                         type="button"
                         onClick={() => setVisualizacionVista("barras")}
                         title="Gráfico de Barras"
-                        aria-label="Gráfico de Barras"
                         className={`p-1.5 rounded-lg transition ${
                           visualizacionVista === "barras"
                             ? "bg-white text-[#14284b] shadow-2xs"
@@ -2481,9 +2491,6 @@ export default function DocentePage() {
                           fill="none"
                           stroke="currentColor"
                           strokeWidth="2.2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
                         >
                           <rect x="4" y="10" width="3.5" height="9" rx="1" />
                           <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
@@ -2495,7 +2502,6 @@ export default function DocentePage() {
                         type="button"
                         onClick={() => setVisualizacionVista("nube")}
                         title="Nube de palabras"
-                        aria-label="Nube de palabras"
                         className={`p-1.5 rounded-lg transition ${
                           visualizacionVista === "nube"
                             ? "bg-white text-[#14284b] shadow-2xs"
@@ -2508,9 +2514,6 @@ export default function DocentePage() {
                           fill="none"
                           stroke="currentColor"
                           strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
                         >
                           <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
                           <path d="M9.5 14h5" />
@@ -2559,7 +2562,7 @@ export default function DocentePage() {
                       type="button"
                       disabled={reseteando}
                       onClick={() => void handleResetearRespuestas()}
-                      className="px-2.5 py-1 rounded-xl border border-amber-300 bg-amber-50/80 text-amber-800 text-[11px] font-bold hover:bg-amber-100 transition disabled:opacity-50"
+                      className="px-2.5 py-1 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-[11px] font-bold hover:bg-amber-100 transition disabled:opacity-50"
                     >
                       {reseteando ? "..." : "Resetear"}
                     </button>
@@ -2569,7 +2572,7 @@ export default function DocentePage() {
                     <button
                       type="button"
                       onClick={() => void handleCerrar()}
-                      className="px-2.5 py-1 rounded-xl border border-rose-200 text-rose-600 text-[11px] font-semibold hover:bg-rose-50"
+                      className="px-2.5 py-1 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 text-[11px] font-semibold hover:bg-rose-100"
                     >
                       Cerrar
                     </button>
@@ -2613,7 +2616,9 @@ export default function DocentePage() {
                 <div className="py-1 flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-2.5">
                   <div className="space-y-0.5">
                     <p
-                      style={{ color: temaActivo.acentoHex }}
+                      style={{
+                        color: esTemaOscuroEnProyeccion ? "#f43f5e" : temaActivo.acentoHex,
+                      }}
                       className="text-xs sm:text-sm font-extrabold uppercase tracking-widest"
                     >
                       ¡Súmate a la clase en vivo!
@@ -2627,8 +2632,8 @@ export default function DocentePage() {
 
                   {qrUrl && (
                     <div
-                      style={{ borderColor: `${temaActivo.acentoHex}35` }}
-                      className="relative inline-flex items-center justify-center rounded-2xl border-2 p-2.5 bg-white shadow-sm"
+                      style={{ borderColor: `${temaActivo.acentoHex}45` }}
+                      className="relative inline-flex items-center justify-center rounded-2xl border-2 p-2.5 bg-white shadow-lg"
                     >
                       <img
                         src={qrUrl}
@@ -2645,8 +2650,8 @@ export default function DocentePage() {
                     </div>
                   )}
 
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 text-xs sm:text-sm font-extrabold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/35 text-emerald-500 text-xs sm:text-sm font-extrabold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
                     {conectadosVivo}{" "}
                     {conectadosVivo === 1
                       ? "estudiante conectado"
@@ -2691,9 +2696,13 @@ export default function DocentePage() {
 
                   {visualizacionActiva === "nube" ? (
                     <div className="space-y-2.5">
-                      {itemsEspiralNube.length === 0 ? (
+                      {itemsNube.length === 0 ? (
                         <div
-                          className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
+                          className={`rounded-3xl border border-dashed text-center flex flex-col items-center justify-center gap-2 ${
+                            esTemaOscuroEnProyeccion
+                              ? "border-white/20 text-slate-400"
+                              : "border-slate-300/90 text-slate-400"
+                          } ${
                             modoPresentacion
                               ? "min-h-[300px] p-10 text-base font-medium"
                               : "bg-slate-50 p-7 text-xs"
@@ -2705,45 +2714,36 @@ export default function DocentePage() {
                         <div
                           className={`relative flex flex-col justify-between overflow-hidden ${
                             modoPresentacion
-                              ? `rounded-3xl border ${temaActivo.bordeTarjeta} px-7 py-7 min-h-[340px] flex-1`
-                              : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
+                              ? `rounded-3xl border ${temaActivo.bordeTarjeta} ${
+                                  esTemaOscuroEnProyeccion
+                                    ? "bg-white/[0.03]"
+                                    : "bg-white/60"
+                                } px-8 py-8 min-h-[340px] flex-1`
+                              : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-5 min-h-[220px]"
                           }`}
                         >
                           <div
                             className={`flex flex-wrap items-center justify-center content-center flex-1 ${
-                              modoPresentacion ? "gap-x-5 gap-y-3" : "gap-x-4 gap-y-2.5"
+                              modoPresentacion ? "gap-x-8 gap-y-5" : "gap-x-5 gap-y-3"
                             }`}
                           >
-                            {itemsEspiralNube.map((item, idx) => {
-                              const denom = Math.max(1, totalEspiral - 1);
-                              const factorRecencia = 1 - idx / denom;
+                            {itemsNube.map((item, idx) => {
+                              // Escala basada en votos reales (si hay pocas respuestas o empates, todas son grandes y legibles)
+                              const ratioVotos = item.cantidad / maxCantidadNube;
+                              const tamanoPx = modoPresentacion
+                                ? Math.round(30 + ratioVotos * 28) // Entre 30px y 58px en pantalla gigante
+                                : Math.round(18 + ratioVotos * 14); // Entre 18px y 32px en vista edición
+
                               const colorPalabra =
                                 temaActivo.paletaGraficas[
                                   idx % temaActivo.paletaGraficas.length
                                 ];
 
-                              const escalaEspiral = Number(
-                                (0.58 + factorRecencia * 0.57).toFixed(2)
-                              );
-
-                              const tamanoPx = modoPresentacion
-                                ? Math.round(16 + factorRecencia * 24)
-                                : Math.round(12 + factorRecencia * 14);
-
-                              const angulo = idx * ANGULO_AUREO;
-                              const radioEspiral = (1 - factorRecencia * 0.7) * 14;
-                              const desplX = Number(
-                                (Math.cos(angulo) * radioEspiral).toFixed(1)
-                              );
-                              const desplY = Number(
-                                (Math.sin(angulo) * radioEspiral).toFixed(1)
-                              );
-                              const inclinacion = Number(
-                                (Math.sin(angulo) * 2.2).toFixed(1)
-                              );
-                              const opacidad = Number(
-                                (0.45 + factorRecencia * 0.55).toFixed(2)
-                              );
+                              const rotacionesSutiles = [0, -2, 1.5, -1, 2, 0];
+                              const inclinacion =
+                                itemsNube.length > 3
+                                  ? rotacionesSutiles[idx % rotacionesSutiles.length]
+                                  : 0;
 
                               const etiquetaCantidad =
                                 sala.pregunta?.tipo === "nube"
@@ -2774,12 +2774,13 @@ export default function DocentePage() {
                                       : undefined
                                   }
                                   style={{
-                                    opacity: opacidad,
-                                    transform: `translate3d(${desplX}px, ${desplY}px, 0) scale(${escalaEspiral}) rotate(${inclinacion}deg)`,
+                                    transform: `rotate(${inclinacion}deg)`,
+                                    backgroundColor: `${colorPalabra}14`,
+                                    borderColor: `${colorPalabra}35`,
                                   }}
-                                  className={`inline-flex flex-col items-center justify-center select-none transition-all duration-500 ease-out px-1.5 py-0.5 rounded-xl ${
+                                  className={`inline-flex flex-col items-center justify-center select-none transition-all duration-300 ease-out px-4 py-2 rounded-2xl border ${
                                     puedeModerarPalabra
-                                      ? "hover:bg-rose-50/90 hover:ring-1 hover:ring-rose-300 cursor-pointer"
+                                      ? "hover:bg-rose-50 hover:border-rose-300 cursor-pointer"
                                       : "cursor-default"
                                   }`}
                                 >
@@ -2787,18 +2788,17 @@ export default function DocentePage() {
                                     style={{
                                       fontSize: `${tamanoPx}px`,
                                       color: colorPalabra,
-                                      fontWeight: factorRecencia > 0.65 ? 900 : 700,
                                     }}
-                                    className="leading-tight tracking-tight"
+                                    className="font-black leading-tight tracking-tight"
                                   >
                                     {item.texto}
                                   </span>
                                   <span
                                     style={{
-                                      backgroundColor: `${colorPalabra}18`,
+                                      backgroundColor: `${colorPalabra}22`,
                                       color: colorPalabra,
                                     }}
-                                    className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
+                                    className="mt-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums"
                                   >
                                     {etiquetaCantidad}
                                   </span>
@@ -2810,7 +2810,7 @@ export default function DocentePage() {
                           {totalTerminosUnicosNube > LIMITE_PALABRAS_NUBE && (
                             <div className="pt-3 text-center">
                               <span className="inline-block text-[11px] font-semibold text-slate-500 bg-white/80 border border-slate-200/70 px-3 py-0.5 rounded-full tabular-nums">
-                                Mostrando las {LIMITE_PALABRAS_NUBE} más recientes de{" "}
+                                Mostrando las {LIMITE_PALABRAS_NUBE} más votadas de{" "}
                                 {totalTerminosUnicosNube} términos únicos
                               </span>
                             </div>
@@ -2872,9 +2872,7 @@ export default function DocentePage() {
                               r={radioDonut}
                               fill="none"
                               stroke={
-                                modoPresentacion && temaActivo.esOscuro
-                                  ? "#1e293b"
-                                  : "#e2e8f0"
+                                esTemaOscuroEnProyeccion ? "#1e293b" : "#e2e8f0"
                               }
                               strokeWidth={grosorDonut}
                             />
@@ -2947,8 +2945,8 @@ export default function DocentePage() {
                               className={`rounded-2xl border flex items-center justify-between gap-3 transition ${
                                 destacarCorrecta
                                   ? "border-emerald-500 bg-emerald-500/15"
-                                  : modoPresentacion && temaActivo.esOscuro
-                                  ? "border-slate-800 bg-slate-950/60"
+                                  : esTemaOscuroEnProyeccion
+                                  ? "border-white/10 bg-white/[0.04]"
                                   : "border-slate-200 bg-slate-50/60"
                               } ${modoPresentacion ? "px-5 py-3.5" : "px-3.5 py-2"}`}
                             >
@@ -2997,8 +2995,8 @@ export default function DocentePage() {
                             className={`rounded-2xl border transition space-y-2 ${
                               destacarCorrecta
                                 ? "border-emerald-500 bg-emerald-500/15"
-                                : modoPresentacion && temaActivo.esOscuro
-                                ? "border-slate-800 bg-slate-950/60"
+                                : esTemaOscuroEnProyeccion
+                                ? "border-white/10 bg-white/[0.04]"
                                 : "border-slate-200 bg-slate-50/60"
                             } ${modoPresentacion ? "px-6 py-4" : "p-3"}`}
                           >
@@ -3033,8 +3031,8 @@ export default function DocentePage() {
                             </div>
                             <div
                               className={`w-full rounded-full overflow-hidden border ${
-                                modoPresentacion && temaActivo.esOscuro
-                                  ? "bg-slate-800 border-slate-700"
+                                esTemaOscuroEnProyeccion
+                                  ? "bg-white/10 border-white/10"
                                   : "bg-slate-100 border-slate-200/60"
                               } ${modoPresentacion ? "h-4" : "h-2.5"}`}
                             >
@@ -3095,11 +3093,11 @@ export default function DocentePage() {
 
             {modoPresentacion && (
               <div
-                className={`flex items-center justify-between gap-4 px-2 text-slate-500 select-none shrink-0 ${
+                className={`flex items-center justify-between gap-4 px-2 select-none shrink-0 ${
                   esDiapositivaQr ? "pt-0" : "pt-1"
                 }`}
               >
-                <div className="inline-flex items-center gap-2.5 bg-white/90 border border-slate-200/80 px-3.5 py-1.5 rounded-full shadow-2xs">
+                <div className="inline-flex items-center gap-2.5 bg-white/95 border border-slate-200/80 px-3.5 py-1.5 rounded-full shadow-sm">
                   <img
                     src="/logo-trixy.png"
                     alt="TRIXY MENTOR"
@@ -3113,7 +3111,11 @@ export default function DocentePage() {
                   </span>
                 </div>
 
-                <span className="text-[11px] font-semibold text-slate-400">
+                <span
+                  className={`text-[11px] font-bold ${
+                    esTemaOscuroEnProyeccion ? "text-white/70" : "text-slate-500"
+                  }`}
+                >
                   Sala {sala.codigo}
                 </span>
               </div>
@@ -3250,9 +3252,6 @@ export default function DocentePage() {
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
                   >
                     <circle cx="5" cy="7" r="1.5" fill="currentColor" stroke="none" />
                     <line x1="10" y1="7" x2="19" y2="7" />
@@ -3279,9 +3278,6 @@ export default function DocentePage() {
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2.1"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
                   >
                     <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
                     <path d="M9.5 14h5" />
@@ -3321,11 +3317,6 @@ export default function DocentePage() {
                     type="button"
                     onClick={alternarDictadoPregunta}
                     title={
-                      objetivoVoz === "enunciado"
-                        ? "Detener dictado por voz"
-                        : "Dictar pregunta con el micrófono"
-                    }
-                    aria-label={
                       objetivoVoz === "enunciado"
                         ? "Detener dictado por voz"
                         : "Dictar pregunta con el micrófono"
@@ -3387,16 +3378,6 @@ export default function DocentePage() {
                             <button
                               type="button"
                               onClick={() => alternarDictadoEleccion(el.id, el.texto)}
-                              title={
-                                dictandoEsta
-                                  ? "Detener dictado en esta elección"
-                                  : `Dictar elección ${idx + 1}`
-                              }
-                              aria-label={
-                                dictandoEsta
-                                  ? "Detener dictado en esta elección"
-                                  : `Dictar elección ${idx + 1}`
-                              }
                               className={`w-7 h-7 rounded-lg flex items-center justify-center transition shrink-0 ${
                                 dictandoEsta
                                   ? "bg-[#7a1c2e] text-white"
@@ -3420,7 +3401,6 @@ export default function DocentePage() {
                                     )
                                   )
                                 }
-                                title="Marcar como respuesta correcta"
                                 className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
                                   el.correcta
                                     ? "bg-emerald-600 text-white border-emerald-600"
@@ -3440,7 +3420,6 @@ export default function DocentePage() {
                                     )
                                   )
                                 }
-                                title="Marcar como respuesta incorrecta"
                                 className={`px-2 py-1.5 rounded-xl text-xs font-extrabold border transition ${
                                   !el.correcta
                                     ? "bg-rose-600 text-white border-rose-600"
@@ -3456,7 +3435,6 @@ export default function DocentePage() {
                             <button
                               type="button"
                               onClick={() => quitarFilaEleccion(el.id)}
-                              title="Quitar elección"
                               className="px-2 py-1.5 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
                             >
                               ×
@@ -3505,9 +3483,6 @@ export default function DocentePage() {
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="2.2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
                           >
                             <rect x="4" y="10" width="3.5" height="9" rx="1" />
                             <rect x="10.25" y="5" width="3.5" height="14" rx="1" />
@@ -3536,9 +3511,6 @@ export default function DocentePage() {
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="2.4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
                           >
                             <circle cx="12" cy="12" r="7.5" />
                             <path d="M12 4.5a7.5 7.5 0 0 1 7.5 7.5" strokeWidth="3.2" />
@@ -3566,9 +3538,6 @@ export default function DocentePage() {
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
                           >
                             <path d="M7 18h10a4 4 0 0 0 .7-7.94A5.5 5.5 0 0 0 7.1 8.6 3.5 3.5 0 0 0 7 18Z" />
                             <path d="M9.5 14h5" />
@@ -3738,7 +3707,7 @@ export default function DocentePage() {
         </div>
       )}
 
-      {/* MODAL QR CONTROL REMOTO PRIVADO (CELULAR DEL DOCENTE) */}
+      {/* MODAL QR CONTROL REMOTO PRIVADO */}
       {mostrarControlModal && (
         <div
           onClick={() => setMostrarControlModal(false)}
