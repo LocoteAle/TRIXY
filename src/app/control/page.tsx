@@ -13,6 +13,7 @@ import {
   alternarComentarioOcultoSala,
   alternarPalabraOcultaSala,
   alternarRevelarTestSala,
+  cambiarTemaSala,
   cerrarPregunta,
   conectarPresenciaSala,
   establecerEstadoQrSala,
@@ -21,6 +22,7 @@ import {
   suscribirSala,
   type Sala,
 } from "@/lib/sala";
+import { obtenerTema, TEMAS_TRIXY, type TemaId } from "@/lib/temas";
 
 function limpiarTextoVisible(texto: string): string {
   return texto
@@ -86,6 +88,8 @@ function ControlRemotoContenido() {
     return tokenParam.length > 0 && tokenParam === sala.controlToken;
   }, [sala, tokenParam]);
 
+  const tema = useMemo(() => obtenerTema(sala?.tema), [sala?.tema]);
+
   const palabrasAgrupadas = useMemo(() => {
     if (!sala?.pregunta || sala.pregunta.tipo !== "nube") return [];
     const ocultasSet = new Set(sala.pregunta.palabrasOcultas ?? []);
@@ -135,10 +139,11 @@ function ControlRemotoContenido() {
     const correctasSet = new Set(
       (sala.pregunta.opcionesCorrectas ?? []).map((c) => c.trim().toLowerCase())
     );
-    const base = sala.pregunta.opciones.map((op) => ({
+    const base = sala.pregunta.opciones.map((op, idx) => ({
       opcion: limpiarTextoVisible(op),
       votos: 0,
       esCorrecta: correctasSet.has(op.trim().toLowerCase()),
+      color: tema.paletaGraficas[idx % tema.paletaGraficas.length],
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
@@ -149,11 +154,10 @@ function ControlRemotoContenido() {
       if (hallado) hallado.votos += 1;
     }
     return base;
-  }, [sala]);
+  }, [sala, tema.paletaGraficas]);
 
   const irAnterior = useCallback(async () => {
-    if (!sala || ocupado) return;
-    if (sala.esperandoQr) return;
+    if (!sala || ocupado || sala.esperandoQr) return;
     setOcupado(true);
     try {
       if (sala.slideIndex <= 0) {
@@ -220,6 +224,16 @@ function ControlRemotoContenido() {
     }
   }, [sala, ocupado]);
 
+  const handleCambiarTema = useCallback(
+    async (nuevoTema: TemaId) => {
+      if (!sala || ocupado || sala.tema === nuevoTema) return;
+      setSala((prev) => (prev ? { ...prev, tema: nuevoTema } : prev));
+      const res = await cambiarTemaSala(sala.codigo, nuevoTema);
+      if (res) setSala(res);
+    },
+    [sala, ocupado]
+  );
+
   const handleTouchStart = (e: React.TouchEvent) => {
     const t = e.targetTouches[0];
     if (!t) return;
@@ -249,23 +263,21 @@ function ControlRemotoContenido() {
 
   if (cargando) {
     return (
-      <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center p-6">
-        <p className="text-sm font-semibold text-slate-300">
-          Conectando control remoto...
-        </p>
+      <main className="h-[100dvh] bg-[#f8f7f4] text-[#14284b] flex items-center justify-center p-6">
+        <p className="text-sm font-semibold">Conectando control remoto...</p>
       </main>
     );
   }
 
   if (!codigoParam || !sala || !autorizado) {
     return (
-      <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center p-6">
-        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-3xl p-6 text-center space-y-3">
-          <span className="inline-block px-3 py-1 rounded-full bg-rose-500/15 text-rose-400 text-xs font-extrabold uppercase tracking-wider">
+      <main className="h-[100dvh] bg-[#f8f7f4] text-[#14284b] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-6 text-center space-y-3 shadow-lg">
+          <span className="inline-block px-3 py-1 rounded-full bg-rose-500/15 text-rose-600 text-xs font-extrabold uppercase tracking-wider">
             Acceso restringido
           </span>
           <h1 className="text-lg font-extrabold">Control remoto no válido</h1>
-          <p className="text-xs text-slate-400 leading-relaxed">
+          <p className="text-xs text-slate-500 leading-relaxed">
             Escanea el código QR de <strong>Control</strong> desde la pantalla
             docente de tu computadora para vincular tu teléfono.
           </p>
@@ -284,11 +296,15 @@ function ControlRemotoContenido() {
   const totalVotos = conteoOpciones.reduce((a, b) => a + b.votos, 0);
 
   return (
-    <main className="h-[100dvh] w-full overflow-hidden bg-gradient-to-b from-[#0b1120] via-[#0f172a] to-[#090e1a] text-white flex flex-col justify-between px-3.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none">
-      {/* CABECERA CON LOGO TRIXY MENTOR */}
-      <header className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/90 rounded-2xl px-3.5 py-2.5 shrink-0 shadow-sm">
+    <main
+      className={`h-[100dvh] w-full overflow-hidden ${tema.bgPagina} ${tema.textoPrincipal} flex flex-col justify-between px-3.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none transition-colors duration-300`}
+    >
+      {/* CABECERA CON LOGO TRIXY Y SELECTOR RÁPIDO DE TEMA */}
+      <header
+        className={`flex items-center justify-between gap-2 ${tema.bgTarjeta} border ${tema.bordeTarjeta} rounded-2xl px-3.5 py-2 shrink-0`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center p-1 shrink-0 shadow-2xs">
+          <div className="w-8 h-8 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center p-1 shrink-0 shadow-2xs">
             <img
               src="/logo-trixy.png"
               alt="TRIXY MENTOR"
@@ -297,35 +313,70 @@ function ControlRemotoContenido() {
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-black tracking-widest uppercase px-1.5 py-0.5 rounded-md bg-[#7a1c2e] text-white">
+              <span
+                className={`text-[10px] font-black tracking-widest uppercase px-1.5 py-0.5 rounded-md ${tema.badgeSala}`}
+              >
                 {sala.codigo}
               </span>
-              <span className="text-[11px] font-extrabold tracking-wide text-slate-400 uppercase">
+              <span
+                className={`text-[10px] font-extrabold tracking-wide uppercase ${tema.textoApagado}`}
+              >
                 TRIXY
               </span>
             </div>
-            <p className="text-xs font-bold text-slate-200 truncate mt-0.5">
+            <p className="text-xs font-bold truncate mt-0.5">
               {limpiarTextoVisible(sala.titulo)}
             </p>
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold shrink-0">
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span>{conectadosVivo}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/5 border border-black/5">
+            {(Object.keys(TEMAS_TRIXY) as TemaId[]).map((id) => {
+              const tItem = TEMAS_TRIXY[id];
+              const activo = sala.tema === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={tItem.nombre}
+                  onClick={() => void handleCambiarTema(id)}
+                  style={{ backgroundColor: tItem.acentoHex }}
+                  className={`w-4 h-4 rounded-full transition-transform ${
+                    activo
+                      ? "scale-125 ring-2 ring-offset-1 ring-slate-400"
+                      : "opacity-65 hover:opacity-100"
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span>{conectadosVivo}</span>
+          </div>
         </div>
       </header>
 
-      {/* ÁREA CENTRAL DESLIZABLE (GESTOS IZQUIERDA / DERECHA) */}
+      {/* ÁREA CENTRAL DESLIZABLE */}
       <section
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="flex-1 min-h-0 my-2.5 flex flex-col gap-2.5 touch-pan-y"
+        className="flex-1 min-h-0 my-2.5 flex flex-col gap-2 touch-pan-y"
       >
-        <div className="flex-1 min-h-0 bg-slate-900/95 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between overflow-y-auto shadow-md">
+        <div
+          className={`flex-1 min-h-0 ${tema.bgTarjeta} border ${tema.bordeTarjeta} rounded-3xl p-4 flex flex-col justify-between overflow-y-auto transition-all duration-300`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">
+              <span
+                className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                  tema.esOscuro
+                    ? "bg-slate-800 text-slate-300"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
                 {esQr
                   ? "QR de ingreso"
                   : totalSlides > 0
@@ -337,8 +388,8 @@ function ControlRemotoContenido() {
                 <span
                   className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
                     sala.pregunta.abierta
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-slate-800 text-slate-400"
+                      ? "bg-emerald-500/15 text-emerald-600"
+                      : "bg-slate-500/15 text-slate-500"
                   }`}
                 >
                   {sala.pregunta.abierta ? "En vivo" : "Cerrada"} ·{" "}
@@ -349,25 +400,27 @@ function ControlRemotoContenido() {
 
             {esQr ? (
               <div className="py-8 text-center space-y-2">
-                <div className="w-12 h-12 rounded-2xl bg-[#7a1c2e]/20 border border-[#7a1c2e]/40 text-rose-300 flex items-center justify-center mx-auto text-xl font-black">
+                <div
+                  style={{ borderColor: `${tema.acentoHex}40`, color: tema.acentoHex }}
+                  className="w-12 h-12 rounded-2xl border-2 flex items-center justify-center mx-auto text-lg font-black"
+                >
                   QR
                 </div>
-                <p className="text-base font-extrabold text-white">
+                <p className="text-base font-extrabold">
                   Proyectando código de ingreso
                 </p>
-                <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-                  Desliza hacia la izquierda o pulsa{" "}
-                  <strong className="text-white">Iniciar →</strong> para lanzar
-                  la primera pregunta.
+                <p className={`text-xs ${tema.textoSecundario} max-w-xs mx-auto`}>
+                  Desliza hacia la izquierda o pulsa <strong>Iniciar →</strong>{" "}
+                  para lanzar la primera pregunta.
                 </p>
               </div>
             ) : !sala.pregunta ? (
-              <p className="text-xs text-slate-400 py-8 text-center">
+              <p className={`text-xs ${tema.textoApagado} py-8 text-center`}>
                 Esta clase aún no tiene preguntas creadas.
               </p>
             ) : (
               <div className="space-y-3">
-                <h1 className="text-[15px] font-extrabold text-white leading-snug">
+                <h1 className="text-[15px] font-extrabold leading-snug">
                   {limpiarTextoVisible(sala.pregunta.enunciado)}
                 </h1>
 
@@ -383,27 +436,34 @@ function ControlRemotoContenido() {
                       return (
                         <div
                           key={op.opcion}
-                          className={`rounded-xl border px-3 py-2 space-y-1 ${
+                          className={`rounded-xl border px-3 py-2 space-y-1 transition-all ${
                             resaltar
-                              ? "border-emerald-500 bg-emerald-500/15"
-                              : "border-slate-800 bg-slate-950/70"
+                              ? "border-emerald-500 bg-emerald-500/10"
+                              : tema.esOscuro
+                              ? "border-slate-800 bg-slate-950/60"
+                              : "border-slate-200/80 bg-slate-50/70"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-bold text-slate-200 truncate">
+                            <span className="font-bold truncate">
                               {resaltar ? "✓ " : ""}
                               {op.opcion}
                             </span>
-                            <span className="font-black text-white tabular-nums shrink-0">
+                            <span className="font-black tabular-nums shrink-0">
                               {pct}% ({op.votos})
                             </span>
                           </div>
-                          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`w-full h-1.5 rounded-full overflow-hidden ${
+                              tema.esOscuro ? "bg-slate-800" : "bg-slate-200/70"
+                            }`}
+                          >
                             <div
-                              style={{ width: `${pct}%` }}
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                resaltar ? "bg-emerald-400" : "bg-[#e11d48]"
-                              }`}
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: resaltar ? "#10b981" : op.color,
+                              }}
+                              className="h-full rounded-full transition-all duration-500"
                             />
                           </div>
                         </div>
@@ -414,49 +474,65 @@ function ControlRemotoContenido() {
 
                 {sala.pregunta.tipo === "nube" && (
                   <div className="space-y-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${tema.textoApagado} block`}
+                    >
                       Toca una palabra para ocultarla en vivo
                     </span>
 
                     {palabrasAgrupadas.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4 text-center">
+                      <p className={`text-xs ${tema.textoApagado} py-4 text-center`}>
                         Esperando palabras de los estudiantes...
                       </p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
-                        {palabrasAgrupadas.map((p) => (
-                          <button
-                            key={p.clave}
-                            type="button"
-                            onClick={() =>
-                              void alternarPalabraOcultaSala(
-                                sala.codigo,
-                                p.clave
-                              ).then((res) => res && setSala(res))
-                            }
-                            className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-                              p.oculta
-                                ? "bg-rose-950/50 border-rose-800/70 text-rose-300 line-through opacity-75"
-                                : "bg-slate-800/90 border-slate-700 text-white active:scale-95"
-                            }`}
-                          >
-                            <span>{p.texto}</span>
-                            <span className="text-[10px] px-1.5 rounded-full bg-black/30">
-                              {p.cantidad}
-                            </span>
-                            <span className="text-[10px]">
-                              {p.oculta ? "👁️‍🗨️" : "✕"}
-                            </span>
-                          </button>
-                        ))}
+                        {palabrasAgrupadas.map((p, idx) => {
+                          const colorTag =
+                            tema.paletaGraficas[idx % tema.paletaGraficas.length];
+                          return (
+                            <button
+                              key={p.clave}
+                              type="button"
+                              onClick={() =>
+                                void alternarPalabraOcultaSala(
+                                  sala.codigo,
+                                  p.clave
+                                ).then((res) => res && setSala(res))
+                              }
+                              style={
+                                p.oculta
+                                  ? undefined
+                                  : {
+                                      borderColor: `${colorTag}45`,
+                                      backgroundColor: `${colorTag}12`,
+                                    }
+                              }
+                              className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
+                                p.oculta
+                                  ? "bg-rose-500/10 border-rose-500/30 text-rose-500 line-through opacity-70"
+                                  : "active:scale-95"
+                              }`}
+                            >
+                              <span>{p.texto}</span>
+                              <span className="text-[10px] px-1.5 rounded-full bg-black/10">
+                                {p.cantidad}
+                              </span>
+                              <span className="text-[10px]">
+                                {p.oculta ? "👁️‍🗨️" : "✕"}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
                 )}
 
                 {comentarios.length > 0 && (
-                  <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                  <div className="space-y-1.5 pt-2 border-t border-slate-200/40">
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${tema.textoApagado} block`}
+                    >
                       Comentarios ({comentarios.length}) · Toca para ocultar
                     </span>
                     <div className="space-y-1 max-h-28 overflow-y-auto">
@@ -472,8 +548,10 @@ function ControlRemotoContenido() {
                           }
                           className={`w-full text-left px-2.5 py-1.5 rounded-xl border text-xs transition ${
                             c.oculto
-                              ? "bg-rose-950/40 border-rose-800/60 text-rose-300 line-through opacity-70"
-                              : "bg-slate-950/70 border-slate-800 text-slate-200"
+                              ? "bg-rose-500/10 border-rose-500/30 text-rose-500 line-through opacity-70"
+                              : tema.esOscuro
+                              ? "bg-slate-950/60 border-slate-800"
+                              : "bg-slate-50 border-slate-200/80"
                           }`}
                         >
                           “{limpiarTextoVisible(c.comentario ?? "")}”
@@ -486,7 +564,7 @@ function ControlRemotoContenido() {
             )}
           </div>
 
-          <p className="text-[10px] text-slate-500 text-center pt-2 shrink-0">
+          <p className={`text-[10px] ${tema.textoApagado} text-center pt-2 shrink-0`}>
             ⇄ Desliza izquierda o derecha para cambiar diapositiva
           </p>
         </div>
@@ -500,7 +578,7 @@ function ControlRemotoContenido() {
             className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
               esQr
                 ? "bg-amber-400 text-slate-950 border-amber-300"
-                : "bg-slate-900/90 border-slate-800 text-slate-200 active:bg-slate-800"
+                : `${tema.bgTarjeta} ${tema.bordeTarjeta}`
             }`}
           >
             {esQr ? "Ocultar QR" : "Mostrar QR"}
@@ -511,7 +589,7 @@ function ControlRemotoContenido() {
               type="button"
               disabled={ocupado}
               onClick={() => void handleCerrarVotacion()}
-              className="py-2.5 px-3 rounded-xl bg-rose-600/20 border border-rose-500/40 text-rose-300 text-xs font-extrabold active:bg-rose-600/30 transition"
+              className="py-2.5 px-3 rounded-xl bg-rose-600/15 border border-rose-500/35 text-rose-600 dark:text-rose-300 text-xs font-extrabold active:scale-[0.98] transition"
             >
               Cerrar votación
             </button>
@@ -522,8 +600,8 @@ function ControlRemotoContenido() {
               onClick={() => void handleRevelarTest()}
               className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
                 sala.pregunta?.revelarTest
-                  ? "bg-emerald-400 text-slate-950 border-emerald-300"
-                  : "bg-slate-900/90 border-slate-800 text-emerald-300"
+                  ? "bg-emerald-500 text-white border-emerald-400"
+                  : `${tema.bgTarjeta} ${tema.bordeTarjeta} text-emerald-600`
               }`}
             >
               {sala.pregunta?.revelarTest
@@ -531,20 +609,28 @@ function ControlRemotoContenido() {
                 : "Revelar respuesta"}
             </button>
           ) : (
-            <div className="py-2.5 px-3 rounded-xl bg-slate-900/50 border border-slate-800/60 text-center text-[11px] font-semibold text-slate-500 flex items-center justify-center">
+            <div
+              className={`py-2.5 px-3 rounded-xl ${tema.bgTarjeta} border ${tema.bordeTarjeta} opacity-60 text-center text-[11px] font-semibold flex items-center justify-center`}
+            >
               Votación cerrada
             </div>
           )}
         </div>
       </section>
 
-      {/* DOCK INFERIOR FIJO: ANTERIOR · INDICADOR · SIGUIENTE */}
-      <footer className="bg-slate-900/95 border border-slate-800 rounded-2xl p-1.5 flex items-center justify-between gap-2 shrink-0 shadow-lg">
+      {/* DOCK INFERIOR FIJO */}
+      <footer
+        className={`${tema.bgTarjeta} border ${tema.bordeTarjeta} rounded-2xl p-1.5 flex items-center justify-between gap-2 shrink-0`}
+      >
         <button
           type="button"
           disabled={!puedeAnterior || ocupado}
           onClick={() => void irAnterior()}
-          className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.97] disabled:opacity-30 text-white font-extrabold text-xs transition shrink-0"
+          className={`px-3.5 py-2.5 rounded-xl font-extrabold text-xs transition shrink-0 disabled:opacity-30 ${
+            tema.esOscuro
+              ? "bg-slate-800 hover:bg-slate-700 text-white"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-800"
+          }`}
         >
           ← Anterior
         </button>
@@ -556,16 +642,21 @@ function ControlRemotoContenido() {
               return (
                 <span
                   key={s.id}
+                  style={activo ? { backgroundColor: tema.acentoHex } : undefined}
                   className={`h-1.5 rounded-full transition-all ${
                     activo
-                      ? "w-4 bg-[#e11d48]"
-                      : "w-1.5 bg-slate-700"
+                      ? "w-4"
+                      : tema.esOscuro
+                      ? "w-1.5 bg-slate-700"
+                      : "w-1.5 bg-slate-300"
                   }`}
                 />
               );
             })
           ) : (
-            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+            <span
+              className={`text-[11px] font-bold ${tema.textoSecundario} tabular-nums`}
+            >
               {esQr ? "QR" : `${indiceActual + 1} / ${totalSlides}`}
             </span>
           )}
@@ -575,7 +666,7 @@ function ControlRemotoContenido() {
           type="button"
           disabled={!puedeSiguiente || ocupado}
           onClick={() => void irSiguiente()}
-          className="px-4 py-2.5 rounded-xl bg-[#7a1c2e] hover:bg-[#912237] active:scale-[0.97] disabled:opacity-30 text-white font-extrabold text-xs transition shadow-md shadow-[#7a1c2e]/30 shrink-0"
+          className={`px-4 py-2.5 rounded-xl ${tema.botonPrimario} ${tema.botonPrimarioTexto} active:scale-[0.97] disabled:opacity-30 font-extrabold text-xs transition shrink-0`}
         >
           {esQr ? "Iniciar →" : "Siguiente →"}
         </button>
@@ -588,7 +679,7 @@ export default function ControlRemotoPage() {
   return (
     <Suspense
       fallback={
-        <main className="h-[100dvh] bg-[#0b1120] text-white flex items-center justify-center">
+        <main className="h-[100dvh] bg-[#f8f7f4] text-[#14284b] flex items-center justify-center">
           Cargando control...
         </main>
       }
