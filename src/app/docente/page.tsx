@@ -11,6 +11,7 @@ import {
   alternarPalabraOcultaSala,
   alternarRevelarTestSala,
   asegurarTokenControlSala,
+  cambiarTemaSala,
   cerrarPregunta,
   conectarPresenciaSala,
   CONFIG_DEFECTO,
@@ -31,6 +32,7 @@ import {
   type TipoPregunta,
   type TipoVisualizacion,
 } from "@/lib/sala";
+import { obtenerTema, TEMAS_TRIXY, type TemaId } from "@/lib/temas";
 
 type BorradorEleccion = {
   id: string;
@@ -61,17 +63,6 @@ type ConstructorReconocimientoVoz = new () => ReconocimientoVozInstancia;
 
 const LIMITE_PALABRAS_NUBE = 50;
 const ANGULO_AUREO = 2.399963229728653;
-
-const PALETA_VIBRANTE = [
-  "#7a1c2e",
-  "#14284b",
-  "#2563eb",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#e11d48",
-  "#0891b2",
-];
 
 function limpiarTextoVisible(texto: string): string {
   return texto
@@ -209,6 +200,16 @@ export default function DocentePage() {
   const reconocimientoRef = useRef<ReconocimientoVozInstancia | null>(null);
   const objetivoVozRef = useRef<string | null>(null);
   const baseTextoVozRef = useRef<string>("");
+
+  const temaActivo = useMemo(() => obtenerTema(sala?.tema), [sala?.tema]);
+
+  const handleCambiarTema = async (nuevoTema: TemaId) => {
+    if (!sala || sala.tema === nuevoTema) return;
+    bloqueoRealtimeHastaRef.current = Date.now() + 1800;
+    setSala((prev) => (prev ? { ...prev, tema: nuevoTema } : prev));
+    const actualizada = await cambiarTemaSala(sala.codigo, nuevoTema);
+    if (actualizada) setSala(actualizada);
+  };
 
   const detenerDictado = useCallback(() => {
     const inst = reconocimientoRef.current;
@@ -546,7 +547,6 @@ export default function DocentePage() {
     };
   }, [usuario]);
 
-  // Asegura token de control remoto para salas antiguas
   useEffect(() => {
     if (!sala?.codigo || sala.controlToken) return;
     void asegurarTokenControlSala(sala.codigo).then((token) => {
@@ -556,7 +556,6 @@ export default function DocentePage() {
     });
   }, [sala?.codigo, sala?.controlToken]);
 
-  // Suscripción en tiempo real (incluye cambios desde el control remoto móvil)
   useEffect(() => {
     if (!sala?.codigo) {
       setConectadosVivo(0);
@@ -1359,7 +1358,6 @@ export default function DocentePage() {
     }
   };
 
-  // Nube de palabras filtrando términos ocultados por moderación
   const { itemsEspiralNube, totalTerminosUnicosNube, ocultasNube } = useMemo(() => {
     if (!sala?.pregunta) {
       return {
@@ -1450,7 +1448,7 @@ export default function DocentePage() {
       opcion: limpiarTextoVisible(op),
       votos: 0,
       esCorrecta: correctasSet.has(op.trim().toLowerCase()),
-      color: PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length],
+      color: temaActivo.paletaGraficas[idx % temaActivo.paletaGraficas.length],
     }));
     for (const r of sala.respuestas) {
       const hallado = base.find(
@@ -1463,7 +1461,7 @@ export default function DocentePage() {
       }
     }
     return base;
-  }, [sala]);
+  }, [sala, temaActivo.paletaGraficas]);
 
   const comentariosRecibidos = useMemo(() => {
     if (!sala?.respuestas) return [];
@@ -1915,7 +1913,7 @@ export default function DocentePage() {
     );
   }
 
-  // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN EN PANTALLA COMPLETA)
+  // VISTA 3: SALA DE CLASE (EDICIÓN Y PRESENTACIÓN CON 4 TEMAS VISUALES)
   const tituloClaseLimpio = limpiarTextoVisible(sala.titulo);
   const editandoNombreEnSala =
     !modoPresentacion && editandoNombreCodigo === sala.codigo;
@@ -1946,12 +1944,15 @@ export default function DocentePage() {
 
   const renderMetrica = (votos: number, pct: number) => {
     const etiquetaVotos = `${votos} ${votos === 1 ? "voto" : "votos"}`;
+    const colorTexto =
+      modoPresentacion && temaActivo.esOscuro ? "text-white" : "text-[#14284b]";
+
     if (modoMetricasVista === "porcentaje") {
       return (
         <span
           className={
             modoPresentacion
-              ? "text-xl font-black text-[#14284b] shrink-0 tabular-nums"
+              ? `text-xl font-black ${colorTexto} shrink-0 tabular-nums`
               : "text-xs font-black text-[#14284b] shrink-0 tabular-nums"
           }
         >
@@ -1964,7 +1965,7 @@ export default function DocentePage() {
         <span
           className={
             modoPresentacion
-              ? "text-xl font-black text-[#14284b] shrink-0 tabular-nums"
+              ? `text-xl font-black ${colorTexto} shrink-0 tabular-nums`
               : "text-xs font-black text-[#14284b] shrink-0 tabular-nums"
           }
         >
@@ -1977,7 +1978,7 @@ export default function DocentePage() {
         <span
           className={
             modoPresentacion
-              ? "text-xl font-black text-[#14284b]"
+              ? `text-xl font-black ${colorTexto}`
               : "text-xs font-black text-[#14284b]"
           }
         >
@@ -1986,7 +1987,7 @@ export default function DocentePage() {
         <span
           className={
             modoPresentacion
-              ? "text-sm font-bold text-slate-500"
+              ? "text-sm font-bold text-slate-400"
               : "text-[11px] font-bold text-slate-500"
           }
         >
@@ -2002,22 +2003,11 @@ export default function DocentePage() {
       className={
         modoPresentacion
           ? esDiapositivaQr
-            ? "fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-3 sm:px-8 sm:py-4 flex flex-col relative"
-            : "fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto bg-gradient-to-br from-[#fff9f7] via-[#f8faff] to-[#f1fbf8] text-[#14284b] px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative"
+            ? `fixed inset-0 z-40 h-screen w-screen overflow-hidden ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-3 sm:px-8 sm:py-4 flex flex-col relative transition-colors duration-300`
+            : `fixed inset-0 z-40 min-h-screen w-screen overflow-y-auto ${temaActivo.bgPagina} ${temaActivo.textoPrincipal} px-5 py-4 sm:px-8 sm:py-5 flex flex-col relative transition-colors duration-300`
           : "min-h-screen bg-slate-50/80 text-[#14284b] p-4 sm:p-5"
       }
     >
-      {modoPresentacion && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 overflow-hidden -z-0"
-        >
-          <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-amber-200/25 blur-3xl" />
-          <div className="absolute top-1/3 -left-24 w-96 h-96 rounded-full bg-sky-200/25 blur-3xl" />
-          <div className="absolute -bottom-28 right-1/4 w-96 h-96 rounded-full bg-rose-200/20 blur-3xl" />
-        </div>
-      )}
-
       <div
         className={
           modoPresentacion
@@ -2037,8 +2027,8 @@ export default function DocentePage() {
           className={`flex flex-wrap items-center justify-between gap-3 px-4 rounded-2xl border transition shrink-0 ${
             modoPresentacion
               ? esDiapositivaQr
-                ? "py-2 bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
-                : "py-3 bg-white/85 backdrop-blur-md border-white/80 shadow-xs"
+                ? `py-2 ${temaActivo.bgTarjeta} ${temaActivo.bordeTarjeta}`
+                : `py-3 ${temaActivo.bgTarjeta} ${temaActivo.bordeTarjeta}`
               : "py-3 bg-white border-slate-200 shadow-2xs"
           }`}
         >
@@ -2103,18 +2093,69 @@ export default function DocentePage() {
                       <IconoLapiz className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <h1 className="text-base sm:text-lg font-extrabold text-[#14284b] truncate">
+                  <h1
+                    className={`text-base sm:text-lg font-extrabold truncate ${
+                      modoPresentacion ? temaActivo.textoPrincipal : "text-[#14284b]"
+                    }`}
+                  >
                     {tituloClaseLimpio}
                   </h1>
                 </>
               )}
-              <span className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg bg-[#7a1c2e]/10 text-[#7a1c2e] border border-[#7a1c2e]/15 shrink-0">
+              <span
+                style={{
+                  backgroundColor: `${temaActivo.acentoHex}18`,
+                  color: temaActivo.acentoHex,
+                  borderColor: `${temaActivo.acentoHex}30`,
+                }}
+                className="text-[11px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-lg border shrink-0"
+              >
                 {sala.codigo}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* SELECTOR DE 4 TEMAS VISUALES */}
+            <div
+              role="group"
+              aria-label="Tema visual"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border ${
+                modoPresentacion && temaActivo.esOscuro
+                  ? "bg-slate-800/80 border-slate-700"
+                  : "bg-slate-50 border-slate-200"
+              }`}
+            >
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 hidden md:inline">
+                Tema
+              </span>
+              {(Object.keys(TEMAS_TRIXY) as TemaId[]).map((id) => {
+                const tItem = TEMAS_TRIXY[id];
+                const activo = sala.tema === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    title={`${tItem.nombre}: ${tItem.descripcion}`}
+                    onClick={() => void handleCambiarTema(id)}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
+                      activo
+                        ? "bg-white text-[#14284b] shadow-2xs ring-1 ring-slate-300"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    <span
+                      style={{ backgroundColor: tItem.acentoHex }}
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                    />
+                    <span className="hidden xl:inline">
+                      {tItem.nombre.split(" ")[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               {conectadosVivo} en vivo
@@ -2151,7 +2192,7 @@ export default function DocentePage() {
               <button
                 type="button"
                 onClick={activarPresentacion}
-                className="px-3.5 py-1.5 rounded-xl bg-[#14284b] hover:bg-[#0d1b33] text-white text-xs font-bold transition whitespace-nowrap"
+                className={`px-3.5 py-1.5 rounded-xl ${temaActivo.botonPrimario} ${temaActivo.botonPrimarioTexto} text-xs font-bold transition whitespace-nowrap`}
               >
                 ▶ Presentar
               </button>
@@ -2254,9 +2295,12 @@ export default function DocentePage() {
                         className="flex items-center gap-2 min-w-0 flex-1 text-left"
                       >
                         <span
+                          style={
+                            activa ? { backgroundColor: temaActivo.acentoHex } : undefined
+                          }
                           className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
                             activa
-                              ? "bg-[#7a1c2e] text-white"
+                              ? "text-white"
                               : "bg-white text-[#14284b] border border-slate-200"
                           }`}
                         >
@@ -2329,18 +2373,26 @@ export default function DocentePage() {
               className={
                 modoPresentacion
                   ? esDiapositivaQr
-                    ? "bg-white/90 backdrop-blur-md px-5 py-3.5 sm:px-8 sm:py-4 rounded-3xl border border-white shadow-sm space-y-2.5 flex-1 min-h-0 flex flex-col"
-                    : "bg-white/90 backdrop-blur-md px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border border-white shadow-sm space-y-6 flex-1 flex flex-col"
+                    ? `${temaActivo.bgTarjeta} px-5 py-3.5 sm:px-8 sm:py-4 rounded-3xl border ${temaActivo.bordeTarjeta} space-y-2.5 flex-1 min-h-0 flex flex-col transition-all duration-300`
+                    : `${temaActivo.bgTarjeta} px-6 py-6 sm:px-10 sm:py-7 rounded-3xl border ${temaActivo.bordeTarjeta} space-y-6 flex-1 flex flex-col transition-all duration-300`
                   : "bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4 flex flex-col"
               }
             >
               <div
-                className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 shrink-0 ${
-                  esDiapositivaQr ? "pb-2" : "pb-3"
-                }`}
+                className={`flex flex-wrap items-center justify-between gap-2 border-b shrink-0 ${
+                  modoPresentacion && temaActivo.esOscuro
+                    ? "border-slate-800"
+                    : "border-slate-100"
+                } ${esDiapositivaQr ? "pb-2" : "pb-3"}`}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#14284b]/10 text-[#14284b]">
+                  <span
+                    className={`text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                      modoPresentacion && temaActivo.esOscuro
+                        ? "bg-slate-800 text-slate-200"
+                        : "bg-[#14284b]/10 text-[#14284b]"
+                    }`}
+                  >
                     {esDiapositivaQr
                       ? "Ingreso · QR"
                       : totalSlides > 0
@@ -2366,7 +2418,13 @@ export default function DocentePage() {
                   )}
 
                   {!esDiapositivaQr && (
-                    <span className="text-xs font-extrabold text-[#7a1c2e] bg-[#7a1c2e]/8 px-2.5 py-0.5 rounded-full ml-1 tabular-nums">
+                    <span
+                      style={{
+                        color: temaActivo.acentoHex,
+                        backgroundColor: `${temaActivo.acentoHex}14`,
+                      }}
+                      className="text-xs font-extrabold px-2.5 py-0.5 rounded-full ml-1 tabular-nums"
+                    >
                       {sala.respuestas.length}{" "}
                       {sala.respuestas.length === 1 ? "respuesta" : "respuestas"}
                     </span>
@@ -2530,7 +2588,7 @@ export default function DocentePage() {
                     type="button"
                     disabled={!tieneSiguiente}
                     onClick={irSiguiente}
-                    className="px-3 py-1 rounded-xl bg-[#7a1c2e] text-white text-[11px] font-bold hover:bg-[#5e1322] disabled:opacity-40 transition"
+                    className={`px-3 py-1 rounded-xl ${temaActivo.botonPrimario} ${temaActivo.botonPrimarioTexto} text-[11px] font-bold disabled:opacity-40 transition`}
                   >
                     {esDiapositivaQr ? "Iniciar →" : "Sig. →"}
                   </button>
@@ -2554,16 +2612,24 @@ export default function DocentePage() {
               {esDiapositivaQr ? (
                 <div className="py-1 flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-2.5">
                   <div className="space-y-0.5">
-                    <p className="text-xs sm:text-sm font-extrabold uppercase tracking-widest text-[#7a1c2e]">
+                    <p
+                      style={{ color: temaActivo.acentoHex }}
+                      className="text-xs sm:text-sm font-extrabold uppercase tracking-widest"
+                    >
                       ¡Súmate a la clase en vivo!
                     </p>
-                    <div className="text-4xl sm:text-6xl font-black tracking-widest text-[#14284b] leading-none">
+                    <div
+                      className={`text-4xl sm:text-6xl font-black tracking-widest leading-none ${temaActivo.textoPrincipal}`}
+                    >
                       {sala.codigo}
                     </div>
                   </div>
 
                   {qrUrl && (
-                    <div className="relative inline-flex items-center justify-center rounded-2xl border-2 border-[#7a1c2e]/20 p-2.5 bg-white shadow-sm">
+                    <div
+                      style={{ borderColor: `${temaActivo.acentoHex}35` }}
+                      className="relative inline-flex items-center justify-center rounded-2xl border-2 p-2.5 bg-white shadow-sm"
+                    >
                       <img
                         src={qrUrl}
                         alt={`QR de la sala ${sala.codigo}`}
@@ -2579,7 +2645,7 @@ export default function DocentePage() {
                     </div>
                   )}
 
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-emerald-900 text-xs sm:text-sm font-extrabold">
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 text-xs sm:text-sm font-extrabold">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" />
                     {conectadosVivo}{" "}
                     {conectadosVivo === 1
@@ -2608,7 +2674,7 @@ export default function DocentePage() {
                     <h2
                       className={
                         modoPresentacion
-                          ? "text-3xl sm:text-5xl font-black text-[#14284b] leading-tight tracking-tight"
+                          ? `text-3xl sm:text-5xl font-black ${temaActivo.textoPrincipal} leading-tight tracking-tight`
                           : "text-lg sm:text-xl font-extrabold text-[#14284b] leading-snug"
                       }
                     >
@@ -2629,7 +2695,7 @@ export default function DocentePage() {
                         <div
                           className={`rounded-3xl border border-dashed border-slate-300/90 text-center text-slate-400 flex flex-col items-center justify-center gap-2 ${
                             modoPresentacion
-                              ? "bg-white/60 min-h-[300px] p-10 text-base font-medium"
+                              ? "min-h-[300px] p-10 text-base font-medium"
                               : "bg-slate-50 p-7 text-xs"
                           }`}
                         >
@@ -2639,7 +2705,7 @@ export default function DocentePage() {
                         <div
                           className={`relative flex flex-col justify-between overflow-hidden ${
                             modoPresentacion
-                              ? "rounded-3xl bg-gradient-to-tr from-sky-50/80 via-white/80 to-amber-50/80 border border-white px-7 py-7 min-h-[340px] flex-1"
+                              ? `rounded-3xl border ${temaActivo.bordeTarjeta} px-7 py-7 min-h-[340px] flex-1`
                               : "rounded-2xl bg-slate-50/85 border border-slate-200/80 p-4 min-h-[210px]"
                           }`}
                         >
@@ -2652,7 +2718,9 @@ export default function DocentePage() {
                               const denom = Math.max(1, totalEspiral - 1);
                               const factorRecencia = 1 - idx / denom;
                               const colorPalabra =
-                                PALETA_VIBRANTE[idx % PALETA_VIBRANTE.length];
+                                temaActivo.paletaGraficas[
+                                  idx % temaActivo.paletaGraficas.length
+                                ];
 
                               const escalaEspiral = Number(
                                 (0.58 + factorRecencia * 0.57).toFixed(2)
@@ -2727,7 +2795,7 @@ export default function DocentePage() {
                                   </span>
                                   <span
                                     style={{
-                                      backgroundColor: `${colorPalabra}14`,
+                                      backgroundColor: `${colorPalabra}18`,
                                       color: colorPalabra,
                                     }}
                                     className="mt-0.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums"
@@ -2803,7 +2871,11 @@ export default function DocentePage() {
                               cy={centroDonut}
                               r={radioDonut}
                               fill="none"
-                              stroke="#e2e8f0"
+                              stroke={
+                                modoPresentacion && temaActivo.esOscuro
+                                  ? "#1e293b"
+                                  : "#e2e8f0"
+                              }
                               strokeWidth={grosorDonut}
                             />
                             {totalVotosOpciones > 0 &&
@@ -2831,7 +2903,7 @@ export default function DocentePage() {
                                     strokeWidth={grosorDonut}
                                     strokeDasharray={dashArray}
                                     strokeDashoffset={dashOffset}
-                                    className="transition-all duration-300"
+                                    className="transition-all duration-500"
                                   />
                                 );
                               })}
@@ -2840,13 +2912,13 @@ export default function DocentePage() {
                             <span
                               className={
                                 modoPresentacion
-                                  ? "text-5xl font-black text-[#14284b] block leading-none tabular-nums"
+                                  ? `text-5xl font-black ${temaActivo.textoPrincipal} block leading-none tabular-nums`
                                   : "text-3xl font-black text-[#14284b] block leading-none tabular-nums"
                               }
                             >
                               {totalVotosOpciones}
                             </span>
-                            <span className="text-xs font-bold text-slate-500 mt-1 block">
+                            <span className="text-xs font-bold text-slate-400 mt-1 block">
                               {totalVotosOpciones === 1 ? "voto" : "votos"}
                             </span>
                           </div>
@@ -2874,9 +2946,9 @@ export default function DocentePage() {
                               key={item.opcion}
                               className={`rounded-2xl border flex items-center justify-between gap-3 transition ${
                                 destacarCorrecta
-                                  ? "border-emerald-500 bg-emerald-50/80"
-                                  : modoPresentacion
-                                  ? "border-slate-200/80 bg-white/80 shadow-2xs"
+                                  ? "border-emerald-500 bg-emerald-500/15"
+                                  : modoPresentacion && temaActivo.esOscuro
+                                  ? "border-slate-800 bg-slate-950/60"
                                   : "border-slate-200 bg-slate-50/60"
                               } ${modoPresentacion ? "px-5 py-3.5" : "px-3.5 py-2"}`}
                             >
@@ -2888,7 +2960,7 @@ export default function DocentePage() {
                                 <span
                                   className={
                                     modoPresentacion
-                                      ? "font-extrabold text-xl text-[#14284b] truncate"
+                                      ? `font-extrabold text-xl ${temaActivo.textoPrincipal} truncate`
                                       : "font-bold text-xs sm:text-sm text-[#14284b] truncate"
                                   }
                                 >
@@ -2924,9 +2996,9 @@ export default function DocentePage() {
                             key={item.opcion}
                             className={`rounded-2xl border transition space-y-2 ${
                               destacarCorrecta
-                                ? "border-emerald-500 bg-emerald-50/80"
-                                : modoPresentacion
-                                ? "border-slate-200/80 bg-white/85 shadow-2xs"
+                                ? "border-emerald-500 bg-emerald-500/15"
+                                : modoPresentacion && temaActivo.esOscuro
+                                ? "border-slate-800 bg-slate-950/60"
                                 : "border-slate-200 bg-slate-50/60"
                             } ${modoPresentacion ? "px-6 py-4" : "p-3"}`}
                           >
@@ -2945,7 +3017,7 @@ export default function DocentePage() {
                                 <span
                                   className={
                                     modoPresentacion
-                                      ? "font-extrabold text-xl text-[#14284b]"
+                                      ? `font-extrabold text-xl ${temaActivo.textoPrincipal}`
                                       : "font-bold text-xs sm:text-sm text-[#14284b]"
                                   }
                                 >
@@ -2960,16 +3032,18 @@ export default function DocentePage() {
                               {renderMetrica(item.votos, pct)}
                             </div>
                             <div
-                              className={`w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200/60 ${
-                                modoPresentacion ? "h-4" : "h-2.5"
-                              }`}
+                              className={`w-full rounded-full overflow-hidden border ${
+                                modoPresentacion && temaActivo.esOscuro
+                                  ? "bg-slate-800 border-slate-700"
+                                  : "bg-slate-100 border-slate-200/60"
+                              } ${modoPresentacion ? "h-4" : "h-2.5"}`}
                             >
                               <div
                                 style={{
                                   width: `${pct}%`,
                                   backgroundColor: colorBarra,
                                 }}
-                                className="h-full rounded-full transition-all duration-300 ease-out"
+                                className="h-full rounded-full transition-all duration-500 ease-out"
                               />
                             </div>
                           </div>
@@ -2980,7 +3054,7 @@ export default function DocentePage() {
 
                   {comentariosRecibidos.length > 0 && (
                     <div className="border-t border-slate-100 pt-3 space-y-2">
-                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                         Comentarios ({comentariosRecibidos.length})
                       </h3>
                       <div className="grid sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
@@ -2990,7 +3064,10 @@ export default function DocentePage() {
                             className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-start justify-between gap-2"
                           >
                             <div className="space-y-0.5 min-w-0">
-                              <p className="text-xs font-bold text-[#7a1c2e]">
+                              <p
+                                style={{ color: temaActivo.acentoHex }}
+                                className="text-xs font-bold"
+                              >
                                 {limpiarTextoVisible(item.valor)}
                               </p>
                               <p className="text-xs text-slate-700 leading-relaxed">
@@ -3022,17 +3099,17 @@ export default function DocentePage() {
                   esDiapositivaQr ? "pt-0" : "pt-1"
                 }`}
               >
-                <div className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-xs border border-white/90 px-3.5 py-1.5 rounded-full shadow-2xs opacity-85 hover:opacity-100 transition">
+                <div className="inline-flex items-center gap-2.5 bg-white/90 border border-slate-200/80 px-3.5 py-1.5 rounded-full shadow-2xs">
                   <img
                     src="/logo-trixy.png"
                     alt="TRIXY MENTOR"
-                    className="h-5 w-auto object-contain mix-blend-multiply"
+                    className="h-5 w-auto object-contain"
                   />
                   <span className="text-xs font-extrabold tracking-wide text-[#14284b]">
                     TRIXY MENTOR
                   </span>
                   <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
-                    · Aula interactiva en vivo
+                    · {temaActivo.nombre}
                   </span>
                 </div>
 
