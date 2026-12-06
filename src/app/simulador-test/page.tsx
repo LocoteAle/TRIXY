@@ -32,13 +32,11 @@ export default function SimuladorMonitorPage() {
     audioEnabledRef.current = audioEnabled;
   }, [audioEnabled]);
 
-  // Generar PIN aleatorio de 4 dígitos al cargar
   useEffect(() => {
     const code = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomCode(code);
   }, []);
 
-  // Escuchar cambios en tiempo real desde el celular del docente (Supabase Broadcast)
   useEffect(() => {
     if (!roomCode) return;
 
@@ -55,7 +53,6 @@ export default function SimuladorMonitorPage() {
       })
       .on("broadcast", { event: "remote-ping" }, () => {
         setRemoteConnected(true);
-        // Responder enviando el estado actual al celular
         channel.send({
           type: "broadcast",
           event: "sync-state",
@@ -69,112 +66,128 @@ export default function SimuladorMonitorPage() {
     };
   }, [roomCode]);
 
-  // Audio Hospitalario Realista (Timbre Piezoeléctrico + Potencia Real de Sala)
-  const playPulseBeep = (spo2Value: number) => {
-    if (!audioEnabledRef.current || spo2Value <= 0) return;
+  const getAudioContext = (): AudioContext | null => {
+    if (!audioEnabledRef.current) return null;
     try {
       if (!audioCtxRef.current) {
         audioCtxRef.current = new (window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
       }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") ctx.resume();
-
-      const now = ctx.currentTime;
-
-      // Curva de frecuencia real de monitores multiparámetro (Mindray / Philips)
-      const clampedSpo2 = Math.max(60, Math.min(100, spo2Value));
-      const freq = 320 * Math.pow(2, (clampedSpo2 - 60) / 26);
-
-      // Oscilador principal (cuerpo del sonido)
-      const oscMain = ctx.createOscillator();
-      // Segundo oscilador octava arriba muy sutil (brillo de bocina piezoeléctrica hospitalaria)
-      const oscHarmonic = ctx.createOscillator();
-
-      const mainGain = ctx.createGain();
-      const harmGain = ctx.createGain();
-      const masterGain = ctx.createGain();
-
-      oscMain.type = "sine";
-      oscMain.frequency.setValueAtTime(freq, now);
-
-      oscHarmonic.type = "triangle";
-      oscHarmonic.frequency.setValueAtTime(freq * 2, now);
-
-      // Potencia alta y clara (0.55 en lugar de 0.08)
-      masterGain.gain.setValueAtTime(0.001, now);
-      masterGain.gain.linearRampToValueAtTime(0.55, now + 0.006);
-      masterGain.gain.setValueAtTime(0.55, now + 0.045);
-      masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-
-      mainGain.gain.setValueAtTime(0.85, now);
-      harmGain.gain.setValueAtTime(0.18, now);
-
-      oscMain.connect(mainGain);
-      oscHarmonic.connect(harmGain);
-      mainGain.connect(masterGain);
-      harmGain.connect(masterGain);
-      masterGain.connect(ctx.destination);
-
-      oscMain.start(now);
-      oscHarmonic.start(now);
-      oscMain.stop(now + 0.08);
-      oscHarmonic.stop(now + 0.08);
+      if (audioCtxRef.current.state === "suspended") {
+        audioCtxRef.current.resume();
+      }
+      return audioCtxRef.current;
     } catch {
-      // Ignorar si no hay interacción previa
+      return null;
     }
   };
 
+  // 1. Bip del Pulso SpO2 (Tono logarítmico idéntico a Mindray / Philips)
+  const playPulseBeep = (spo2Value: number) => {
+    const ctx = getAudioContext();
+    if (!ctx || spo2Value <= 0) return;
+
+    const now = ctx.currentTime;
+    const clampedSpo2 = Math.max(60, Math.min(100, spo2Value));
+    // 100% = ~660 Hz | 90% = ~505 Hz | 80% = ~385 Hz | 70% = ~295 Hz
+    const freq = 230 * Math.pow(2, (clampedSpo2 - 60) / 26);
+
+    const oscMain = ctx.createOscillator();
+    const oscOver = ctx.createOscillator();
+    const masterGain = ctx.createGain();
+    const overGain = ctx.createGain();
+
+    oscMain.type = "sine";
+    oscMain.frequency.setValueAtTime(freq, now);
+
+    // Armónico sutil de altavoz piezoeléctrico hospitalario
+    oscOver.type = "triangle";
+    oscOver.frequency.setValueAtTime(freq * 2, now);
+    overGain.gain.setValueAtTime(0.14, now);
+
+    masterGain.gain.setValueAtTime(0.001, now);
+    masterGain.gain.linearRampToValueAtTime(0.5, now + 0.005);
+    masterGain.gain.setValueAtTime(0.5, now + 0.042);
+    masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+
+    oscMain.connect(masterGain);
+    oscOver.connect(overGain);
+    overGain.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    oscMain.start(now);
+    oscOver.start(now);
+    oscMain.stop(now + 0.072);
+    oscOver.stop(now + 0.072);
+  };
+
+  // Helper para tocar tonos de alarma estándar IEC 60601-1-8
+  const playAlarmSequence = (
+    notes: { time: number; freq: number; dur: number }[],
+    volume: number
+  ) => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    notes.forEach((tone) => {
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      // Doble oscilador ligeramente desafinado = timbre metálico real de monitor clínico
+      osc1.type = "square";
+      osc1.frequency.setValueAtTime(tone.freq, now + tone.time);
+
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(tone.freq * 1.004, now + tone.time);
+
+      gain.gain.setValueAtTime(0.001, now + tone.time);
+      gain.gain.linearRampToValueAtTime(volume, now + tone.time + 0.008);
+      gain.gain.setValueAtTime(volume, now + tone.time + tone.dur - 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + tone.time + tone.dur);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(now + tone.time);
+      osc2.start(now + tone.time);
+      osc1.stop(now + tone.time + tone.dur + 0.01);
+      osc2.stop(now + tone.time + tone.dur + 0.01);
+    });
+  };
+
+  // 2. Alarma Amarilla - Prioridad Media (3 tonos: Taquicardia, Bradicardia, Hipotensión, Hipoxia)
+  const playWarningAlarm = () => {
+    playAlarmSequence(
+      [
+        { time: 0.0, freq: 1480, dur: 0.13 },
+        { time: 0.18, freq: 1480, dur: 0.13 },
+        { time: 0.36, freq: 1480, dur: 0.15 },
+      ],
+      0.28
+    );
+  };
+
+  // 3. Alarma Roja - Prioridad Alta (5 tonos 3+2: Paro Cardíaco / FV / TV / Asistolia)
   const playCriticalAlarm = () => {
-    if (!audioEnabledRef.current) return;
-    try {
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") ctx.resume();
-
-      const now = ctx.currentTime;
-
-      // Alarma penetrante de prioridad alta tipo monitor Mindray/Edan (patrón 3+2 tonos agudos)
-      const pattern = [
-        { time: 0.0, freq: 1960, dur: 0.11 },
-        { time: 0.15, freq: 1960, dur: 0.11 },
-        { time: 0.30, freq: 1960, dur: 0.11 },
+    playAlarmSequence(
+      [
+        { time: 0.0, freq: 1980, dur: 0.11 },
+        { time: 0.15, freq: 1980, dur: 0.11 },
+        { time: 0.30, freq: 1980, dur: 0.11 },
         { time: 0.52, freq: 2350, dur: 0.11 },
-        { time: 0.67, freq: 1960, dur: 0.14 },
-      ];
+        { time: 0.67, freq: 1980, dur: 0.14 },
+      ],
+      0.45
+    );
+  };
 
-      pattern.forEach((tone) => {
-        const osc = ctx.createOscillator();
-        const subOsc = ctx.createOscillator();
-        const gain = ctx.createGain();
-
-        // Onda cuadrada + diente de sierra filtrada = timbre buzzer clínico estruendoso
-        osc.type = "square";
-        osc.frequency.setValueAtTime(tone.freq, now + tone.time);
-
-        subOsc.type = "sawtooth";
-        subOsc.frequency.setValueAtTime(tone.freq / 2, now + tone.time);
-
-        gain.gain.setValueAtTime(0.001, now + tone.time);
-        gain.gain.linearRampToValueAtTime(0.45, now + tone.time + 0.008);
-        gain.gain.setValueAtTime(0.45, now + tone.time + tone.dur - 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + tone.time + tone.dur);
-
-        osc.connect(gain);
-        subOsc.connect(gain);
-        gain.connect(ctx.destination);
-
-        osc.start(now + tone.time);
-        subOsc.start(now + tone.time);
-        osc.stop(now + tone.time + tone.dur + 0.01);
-        subOsc.stop(now + tone.time + tone.dur + 0.01);
-      });
-    } catch {
-      // Ignorar
-    }
+  // Determinar si hay advertencia amarilla (parámetros fuera de rango sin estar en paro)
+  const hasWarningCondition = (v: VitalSigns): boolean => {
+    if (isArrestRhythm(v.rhythm)) return false;
+    return v.hr > 120 || (v.hr > 0 && v.hr < 50) || (v.spo2 > 0 && v.spo2 < 90) || (v.sys > 0 && v.sys < 90);
   };
 
   // Curvas matemáticas médicas
@@ -190,7 +203,6 @@ export default function SimuladorMonitorPage() {
       );
     }
     if (rhythm === "vtach") {
-      // Complejos QRS anchos, rápidos y monomórficos
       if (phase < 0.45) {
         return -Math.sin((phase / 0.45) * Math.PI) * 52;
       }
@@ -198,14 +210,12 @@ export default function SimuladorMonitorPage() {
     }
 
     let y = 0;
-    // En Fibrilación Auricular no hay onda P definida, hay ondas f finas
     if (rhythm === "afib") {
       y += Math.sin(timeSec * 42) * 2.5 + Math.cos(timeSec * 29) * 2;
     } else if (phase > 0.12 && phase < 0.22) {
       y -= Math.sin(((phase - 0.12) / 0.1) * Math.PI) * 8;
     }
 
-    // Complejo QRS (en AESP es ligeramente más ancho y de menor voltaje)
     const qrsScale = rhythm === "pea" ? 0.65 : 1;
     if (phase >= 0.26 && phase < 0.28) {
       y += Math.sin(((phase - 0.26) / 0.02) * Math.PI) * 7 * qrsScale;
@@ -237,18 +247,14 @@ export default function SimuladorMonitorPage() {
   const getEtco2Sample = (respPhase: number, etco2: number): number => {
     if (etco2 <= 0) return 0;
     const height = Math.min(48, (etco2 / 45) * 38);
-    // Meseta alveolar rectangular característica de la capnografía
-    if (respPhase < 0.45) return 0; // Inspiración (línea base 0)
+    if (respPhase < 0.45) return 0;
     if (respPhase < 0.52) {
-      // Subida espiratoria rápida
       return -((respPhase - 0.45) / 0.07) * height;
     }
     if (respPhase < 0.92) {
-      // Meseta alveolar con ligera pendiente ascendente
       const slope = ((respPhase - 0.52) / 0.4) * 4;
       return -(height + slope);
     }
-    // Caída inspiratoria rápida
     return -((1 - respPhase) / 0.08) * (height + 4);
   };
 
@@ -260,7 +266,8 @@ export default function SimuladorMonitorPage() {
     let beatPhase = 0;
     let respPhase = 0;
     let beepTriggeredInBeat = false;
-    let alarmTimer = 0;
+    let criticalAlarmTimer = 0;
+    let warningAlarmTimer = 0;
     let afibJitter = 1;
 
     const ecgCanvas = ecgCanvasRef.current;
@@ -294,7 +301,6 @@ export default function SimuladorMonitorPage() {
         if (beatPhase >= 1) {
           beatPhase -= 1;
           beepTriggeredInBeat = false;
-          // Irregularidad RR realista en Fibrilación Auricular
           afibJitter = 0.72 + Math.random() * 0.65;
         }
 
@@ -306,17 +312,26 @@ export default function SimuladorMonitorPage() {
         }
       }
 
+      // Gestión de Alarmas Hospitalarias (Roja vs Amarilla)
       if (isArrestRhythm(current.rhythm)) {
-        alarmTimer += dt;
-        if (alarmTimer >= 1.6) {
-          alarmTimer = 0;
+        warningAlarmTimer = 0;
+        criticalAlarmTimer += dt;
+        if (criticalAlarmTimer >= 1.55) {
+          criticalAlarmTimer = 0;
           playCriticalAlarm();
         }
+      } else if (hasWarningCondition(current)) {
+        criticalAlarmTimer = 0;
+        warningAlarmTimer += dt;
+        if (warningAlarmTimer >= 3.2) {
+          warningAlarmTimer = 0;
+          playWarningAlarm();
+        }
       } else {
-        alarmTimer = 0;
+        criticalAlarmTimer = 0;
+        warningAlarmTimer = 0;
       }
 
-      // Ciclo respiratorio para capnografía (si está intubado con RCP puede haber ETCO2 aún con RR=0)
       const effectiveRr = current.rr > 0 ? current.rr : current.etco2 > 0 ? 10 : 0;
       if (effectiveRr > 0) {
         respPhase = (respPhase + (effectiveRr / 60) * dt) % 1;
@@ -336,7 +351,6 @@ export default function SimuladorMonitorPage() {
       etco2Ctx.clearRect(x, 0, clearWidth, etco2Canvas.height);
 
       if (nextX < width) {
-        // ECG (Verde)
         ecgCtx.strokeStyle = "#22c55e";
         ecgCtx.lineWidth = 2.4;
         ecgCtx.beginPath();
@@ -344,7 +358,6 @@ export default function SimuladorMonitorPage() {
         ecgCtx.lineTo(nextX, ecgY);
         ecgCtx.stroke();
 
-        // SpO2 (Cian)
         spo2Ctx.strokeStyle = "#38bdf8";
         spo2Ctx.lineWidth = 2.4;
         spo2Ctx.beginPath();
@@ -352,7 +365,6 @@ export default function SimuladorMonitorPage() {
         spo2Ctx.lineTo(nextX, spo2Y);
         spo2Ctx.stroke();
 
-        // ETCO2 (Amarillo)
         etco2Ctx.strokeStyle = "#facc15";
         etco2Ctx.lineWidth = 2.4;
         etco2Ctx.beginPath();
@@ -386,6 +398,7 @@ export default function SimuladorMonitorPage() {
   };
 
   const critical = isArrestRhythm(vitals.rhythm);
+  const warning = hasWarningCondition(vitals);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white p-3 md:p-5 flex flex-col justify-between font-sans select-none">
@@ -416,6 +429,11 @@ export default function SimuladorMonitorPage() {
           {critical && (
             <span className="px-3 py-1 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded animate-pulse">
               ⚠ ALARMA CRÍTICA
+            </span>
+          )}
+          {!critical && warning && (
+            <span className="px-3 py-1 bg-amber-500 text-black text-xs font-bold uppercase tracking-widest rounded animate-pulse">
+              ⚠ PARÁMETRO FUERA DE RANGO
             </span>
           )}
           <button
@@ -528,7 +546,7 @@ export default function SimuladorMonitorPage() {
         </div>
       </div>
 
-      {/* Controles locales opcionales (se pueden ocultar cuando se proyecta) */}
+      {/* Controles locales opcionales */}
       {showLocalControls && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
           <div className="flex flex-wrap gap-2">
