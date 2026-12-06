@@ -363,7 +363,7 @@ export default function SimuladorMonitorPage() {
     triggerShockEffect();
 
     const resultingVitals = nextShockConverts
-      ? { ...RHYTHM_PRESETS.normal.vitals }
+      ? { ...RHYTHM_PRESETS.normal.vitals, temp: vitalsRef.current.temp }
       : { ...vitalsRef.current };
 
     const resetDefib: DefibState = {
@@ -418,7 +418,10 @@ export default function SimuladorMonitorPage() {
           }
 
           if (data.vitals) {
-            setVitals(data.vitals);
+            setVitals({
+              ...data.vitals,
+              temp: typeof data.vitals.temp === "number" ? data.vitals.temp : 36.8,
+            });
           }
         }
       } catch {
@@ -542,7 +545,9 @@ export default function SimuladorMonitorPage() {
       v.hr > 120 ||
       (v.hr > 0 && v.hr < 50) ||
       (v.spo2 > 0 && v.spo2 < 90) ||
-      (v.sys > 0 && v.sys < 90)
+      (v.sys > 0 && v.sys < 90) ||
+      v.temp > 38.0 ||
+      v.temp < 35.5
     );
   };
 
@@ -753,6 +758,7 @@ export default function SimuladorMonitorPage() {
 
   const critical = isArrestRhythm(vitals.rhythm);
   const warning = hasWarningCondition(vitals);
+  const tempAlert = vitals.temp > 38.0 || vitals.temp < 35.5;
 
   return (
     <div className="min-h-screen h-screen bg-black text-white p-3 md:p-4 flex flex-col justify-between font-sans select-none overflow-hidden relative">
@@ -764,7 +770,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior Compacta para Maximizar el Monitor */}
+      {/* Barra Superior Compacta */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0">
         <div className="flex items-center gap-3">
           <button
@@ -811,7 +817,6 @@ export default function SimuladorMonitorPage() {
             </button>
           )}
 
-          {/* Desfibrilador en Modal Flotante para no encoger el monitor */}
           <button
             onClick={() => setShowDefibModal(true)}
             className={`px-4 py-1.5 rounded-lg text-xs font-black uppercase tracking-wide transition cursor-pointer ${
@@ -862,7 +867,6 @@ export default function SimuladorMonitorPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 my-2.5 flex-1 min-h-0">
         {/* Columna Izquierda (75%): 3 Trazados Grandes */}
         <div className="lg:col-span-9 flex flex-col gap-2.5 min-h-0">
-          {/* ECG */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
             <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-emerald-400">
               <span className="font-black">ECG II</span>
@@ -884,7 +888,6 @@ export default function SimuladorMonitorPage() {
             />
           </div>
 
-          {/* SpO2 */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
             <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-sky-400">
               <span className="font-black">PLETH (SpO2)</span>
@@ -898,7 +901,6 @@ export default function SimuladorMonitorPage() {
             />
           </div>
 
-          {/* ETCO2 */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
             <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-yellow-400">
               <span className="font-black">CAPNOGRAFÍA (ETCO2)</span>
@@ -913,52 +915,52 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Columna Derecha (25%): Parámetros Numéricos Gigantes */}
-        <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2.5 min-h-0">
+        {/* Columna Derecha (25%): 5 Módulos Numéricos (FC, SpO2, PANI, ETCO2/FR, TEMP) */}
+        <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
           {/* FC */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-emerald-400 text-xs md:text-sm font-bold">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
               <span>FC (ECG)</span>
               <span>lpm</span>
             </div>
-            <div className="text-5xl md:text-6xl xl:text-7xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
+            <div className="text-4xl md:text-5xl xl:text-6xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
               {vitals.hr > 0 ? vitals.hr : "---"}
             </div>
           </div>
 
           {/* SpO2 */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-sky-400 text-xs md:text-sm font-bold">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-sky-400 text-xs font-bold">
               <span>SpO2</span>
               <span>%</span>
             </div>
-            <div className="text-5xl md:text-6xl xl:text-7xl font-mono font-black text-sky-400 tracking-tighter leading-none my-auto">
+            <div className="text-4xl md:text-5xl xl:text-6xl font-mono font-black text-sky-400 tracking-tighter leading-none my-auto">
               {vitals.spo2 > 0 ? vitals.spo2 : "---"}
             </div>
           </div>
 
           {/* PANI */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-rose-400 text-xs md:text-sm font-bold">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
               <span>PANI (NIBP)</span>
               <span>mmHg</span>
             </div>
 
             {nibpPhase !== "idle" ? (
               <div className="my-auto">
-                <div className="text-xs font-mono uppercase text-amber-400 animate-pulse font-bold">
+                <div className="text-[11px] font-mono uppercase text-amber-400 animate-pulse font-bold">
                   {nibpPhase === "inflating" ? "INFLANDO..." : "DESINFLANDO..."}
                 </div>
-                <div className="text-4xl md:text-5xl font-mono font-black text-amber-300">
+                <div className="text-3xl md:text-4xl font-mono font-black text-amber-300">
                   {nibpCuffPressure}
                 </div>
               </div>
             ) : (
               <div className="my-auto">
-                <div className="text-3xl md:text-4xl xl:text-5xl font-mono font-black text-rose-400 tracking-tight leading-none">
+                <div className="text-2xl md:text-3xl xl:text-4xl font-mono font-black text-rose-400 tracking-tight leading-none">
                   {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
                 </div>
-                <div className="text-xs md:text-sm font-mono text-rose-400/80 mt-1.5">
+                <div className="text-[11px] font-mono text-rose-400/80 mt-1">
                   PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
                 </div>
               </div>
@@ -966,18 +968,45 @@ export default function SimuladorMonitorPage() {
           </div>
 
           {/* ETCO2 / FR */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-yellow-400 text-xs md:text-sm font-bold">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
               <span>ETCO2 / RESP</span>
               <span>mmHg | rpm</span>
             </div>
             <div className="flex items-baseline justify-between my-auto">
-              <span className="text-4xl md:text-5xl xl:text-6xl font-mono font-black text-yellow-400 leading-none">
+              <span className="text-3xl md:text-4xl xl:text-5xl font-mono font-black text-yellow-400 leading-none">
                 {vitals.etco2 > 0 ? vitals.etco2 : "--"}
               </span>
-              <span className="text-2xl md:text-3xl font-mono font-bold text-amber-400">
+              <span className="text-xl md:text-2xl font-mono font-bold text-amber-400">
                 {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
               </span>
+            </div>
+          </div>
+
+          {/* TEMPERATURA CORPORAL */}
+          <div
+            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-4 py-2.5 flex flex-col justify-between ${
+              tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
+            }`}
+          >
+            <div className="flex justify-between items-center text-purple-400 text-xs font-bold">
+              <span>TEMP (T1)</span>
+              <span>°C</span>
+            </div>
+            <div className="flex items-baseline justify-between my-auto">
+              <span className="text-3xl md:text-4xl xl:text-5xl font-mono font-black text-purple-400 leading-none">
+                {vitals.temp.toFixed(1)}
+              </span>
+              {vitals.temp > 38.0 && (
+                <span className="text-xs font-mono font-black uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
+                  FIEBRE
+                </span>
+              )}
+              {vitals.temp < 35.5 && (
+                <span className="text-xs font-mono font-black uppercase px-2 py-0.5 rounded bg-sky-600 text-white">
+                  HIPOTERMIA
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -1026,7 +1055,6 @@ export default function SimuladorMonitorPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* 1. Modalidad y Sincronización */}
               <div className="space-y-3 bg-black/40 p-4 rounded-2xl border border-zinc-800">
                 <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">
                   1. Modalidad de Terapia
@@ -1071,7 +1099,6 @@ export default function SimuladorMonitorPage() {
                 </div>
               </div>
 
-              {/* 2. Selector de Joules */}
               <div className="space-y-3 bg-black/40 p-4 rounded-2xl border border-zinc-800">
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
@@ -1099,7 +1126,6 @@ export default function SimuladorMonitorPage() {
               </div>
             </div>
 
-            {/* 3. Barra de Carga y Disparo */}
             <div className="space-y-3 pt-1">
               {defibState.charging && (
                 <div className="w-full bg-black rounded-full h-4 overflow-hidden border border-zinc-700">
