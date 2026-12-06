@@ -8,6 +8,7 @@ import {
   RHYTHM_PRESETS,
   isArrestRhythm,
 } from "@/lib/simulador";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 
 function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
   return (
@@ -17,15 +18,10 @@ function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
       fill="currentColor"
       aria-label="TRIXY Mentor"
     >
-      {/* Ala superior izquierda */}
       <path d="M26.8 20.5 L41.5 33 H36.5 L30.8 28.2 V33 H26.8 Z" />
-      {/* Ala superior derecha */}
       <path d="M73.2 20.5 L58.5 33 H63.5 L69.2 28.2 V33 H73.2 Z" />
-      {/* Puente y alas inferiores */}
       <path d="M26.8 34.8 H73.2 V51 L65.2 43 H69.2 V38.6 H30.8 V43 H34.8 L26.8 51 Z" />
-      {/* Pilar central izquierdo (T) */}
       <path d="M42.6 44.5 L48.5 38.6 H50.8 V79.5 L42.6 71.5 Z" />
-      {/* Pilar central derecho */}
       <path d="M52.8 44.5 H58.6 V65.5 L52.8 71.2 Z" />
     </svg>
   );
@@ -33,6 +29,7 @@ function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
 
 export default function SimuladorMonitorPage() {
   const [roomCode, setRoomCode] = useState<string>("");
+  const [channelReady, setChannelReady] = useState(false);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -48,6 +45,7 @@ export default function SimuladorMonitorPage() {
   const vitalsRef = useRef<VitalSigns>(vitals);
   const audioEnabledRef = useRef<boolean>(audioEnabled);
   const alarmMutedRef = useRef<number>(alarmMutedSeconds);
+  const channelRef = useRef<RealtimeChannel | null>(null);
 
   useEffect(() => {
     vitalsRef.current = vitals;
@@ -113,27 +111,30 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.23);
   };
 
+  // Suscripción robusta a Supabase Realtime Broadcast
   useEffect(() => {
     if (!roomCode) return;
 
-    const channel = supabase.channel(`sim-room-${roomCode}`, {
-      config: { broadcast: { self: false } },
+    const channel = supabase.channel(`trixy-sim-${roomCode}`, {
+      config: {
+        broadcast: { ack: false, self: false },
+      },
     });
 
     channel
-      .on("broadcast", { event: "update-vitals" }, ({ payload }) => {
-        if (payload?.vitals) {
-          setVitals(payload.vitals);
+      .on("broadcast", { event: "update-vitals" }, (msg) => {
+        const next = msg?.payload?.vitals;
+        if (next) {
+          setVitals(next);
           setRemoteConnected(true);
         }
       })
-      .on("broadcast", { event: "defib-shock" }, ({ payload }) => {
+      .on("broadcast", { event: "defib-shock" }, (msg) => {
         setRemoteConnected(true);
         triggerShockEffect();
-        if (payload?.vitals) {
-          setTimeout(() => {
-            setVitals(payload.vitals);
-          }, 220);
+        const next = msg?.payload?.vitals;
+        if (next) {
+          setTimeout(() => setVitals(next), 220);
         }
       })
       .on("broadcast", { event: "remote-ping" }, () => {
@@ -144,12 +145,32 @@ export default function SimuladorMonitorPage() {
           payload: { vitals: vitalsRef.current },
         });
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setChannelReady(true);
+        } else if (status === "CLOSED" || status === "CHANNEL_ERROR") {
+          setChannelReady(false);
+        }
+      });
+
+    channelRef.current = channel;
 
     return () => {
       supabase.removeChannel(channel);
+      channelRef.current = null;
     };
   }, [roomCode]);
+
+  const updateLocalAndBroadcast = (nextVitals: VitalSigns) => {
+    setVitals(nextVitals);
+    if (channelRef.current) {
+      channelRef.current.send({
+        type: "broadcast",
+        event: "sync-state",
+        payload: { vitals: nextVitals },
+      });
+    }
+  };
 
   const playPulseBeep = (spo2Value: number) => {
     const ctx = getAudioContext();
@@ -258,9 +279,7 @@ export default function SimuladorMonitorPage() {
   };
 
   const getEcgSample = (phase: number, rhythm: RhythmType, timeSec: number): number => {
-    if (rhythm === "asystole") {
-      return Math.sin(timeSec * 1.8) * 1.2;
-    }
+    if (rhythm === "asystole") return Math.sin(timeSec * 1.8) * 1.2;
     if (rhythm === "vfib") {
       return (
         Math.sin(timeSec * 22) * 17 +
@@ -269,9 +288,7 @@ export default function SimuladorMonitorPage() {
       );
     }
     if (rhythm === "vtach") {
-      if (phase < 0.45) {
-        return -Math.sin((phase / 0.45) * Math.PI) * 52;
-      }
+      if (phase < 0.45) return -Math.sin((phase / 0.45) * Math.PI) * 52;
       return Math.sin(((phase - 0.45) / 0.55) * Math.PI) * 24;
     }
 
@@ -299,9 +316,7 @@ export default function SimuladorMonitorPage() {
     if (isArrestRhythm(rhythm) || spo2 <= 0) return 0;
     const ampScale = Math.max(0.35, spo2 / 100);
     const shifted = (phase + 0.65) % 1;
-    if (shifted < 0.25) {
-      return -Math.sin((shifted / 0.25) * Math.PI) * 32 * ampScale;
-    }
+    if (shifted < 0.25) return -Math.sin((shifted / 0.25) * Math.PI) * 32 * ampScale;
     if (shifted >= 0.25 && shifted < 0.55) {
       const decay = (shifted - 0.25) / 0.3;
       const dicrotic = Math.sin(decay * Math.PI * 2) * 3.5;
@@ -314,9 +329,7 @@ export default function SimuladorMonitorPage() {
     if (etco2 <= 0) return 0;
     const height = Math.min(48, (etco2 / 45) * 38);
     if (respPhase < 0.45) return 0;
-    if (respPhase < 0.52) {
-      return -((respPhase - 0.45) / 0.07) * height;
-    }
+    if (respPhase < 0.52) return -((respPhase - 0.45) / 0.07) * height;
     if (respPhase < 0.92) {
       const slope = ((respPhase - 0.52) / 0.4) * 4;
       return -(height + slope);
@@ -452,9 +465,7 @@ export default function SimuladorMonitorPage() {
   const toggleAudio = () => {
     const next = !audioEnabled;
     setAudioEnabled(next);
-    if (next) {
-      getAudioContext();
-    }
+    if (next) getAudioContext();
   };
 
   const critical = isArrestRhythm(vitals.rhythm);
@@ -462,7 +473,6 @@ export default function SimuladorMonitorPage() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white p-3 md:p-5 flex flex-col justify-between font-sans select-none relative">
-      {/* Destello visual al aplicar descarga de desfibrilador */}
       {shockFlash && (
         <div className="fixed inset-0 bg-white/85 z-50 pointer-events-none flex items-center justify-center">
           <span className="text-black font-black text-3xl tracking-widest uppercase">
@@ -471,9 +481,8 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior con el Ícono Exacto de TRIXY Mentor en Blanco Puro */}
+      {/* Barra Superior */}
       <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-zinc-800 pb-3">
-        {/* Izquierda: PIN Remoto */}
         <div className="flex items-center justify-center md:justify-start gap-2">
           <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
             <span className="text-xs text-zinc-400">PIN Remoto:</span>
@@ -482,14 +491,23 @@ export default function SimuladorMonitorPage() {
             </span>
             <span
               className={`w-2.5 h-2.5 rounded-full ${
-                remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-zinc-600"
+                remoteConnected
+                  ? "bg-emerald-500 animate-pulse"
+                  : channelReady
+                  ? "bg-amber-400"
+                  : "bg-red-500"
               }`}
-              title={remoteConnected ? "Celular conectado" : "Esperando celular"}
+              title={
+                remoteConnected
+                  ? "Celular conectado"
+                  : channelReady
+                  ? "Listo para recibir celular"
+                  : "Conectando servidor..."
+              }
             />
           </div>
         </div>
 
-        {/* Centro: Ícono Vectorial Exacto en Blanco + Dos Filas de Texto */}
         <div className="flex items-center justify-center gap-3">
           <TrixyIcon className="h-9 w-9 text-white shrink-0" />
           <div className="leading-none text-left">
@@ -502,7 +520,6 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Derecha: Alarmas y Controles de Pantalla/Audio */}
         <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
           {critical && (
             <span className="px-2.5 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-wider rounded-lg animate-pulse">
@@ -550,7 +567,6 @@ export default function SimuladorMonitorPage() {
 
       {/* Monitor Multiparámetro */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 my-3 flex-1">
-        {/* Ondas (3 columnas) */}
         <div className="lg:col-span-3 flex flex-col gap-3">
           <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
             <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-emerald-400">
@@ -580,7 +596,6 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Números (1 columna) */}
         <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
@@ -632,7 +647,6 @@ export default function SimuladorMonitorPage() {
         </div>
       </div>
 
-      {/* Controles locales opcionales */}
       {showLocalControls && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
           <div className="flex flex-wrap gap-2">
@@ -642,7 +656,7 @@ export default function SimuladorMonitorPage() {
               return (
                 <button
                   key={key}
-                  onClick={() => setVitals(preset.vitals)}
+                  onClick={() => updateLocalAndBroadcast(preset.vitals)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
                     preset.badgeColor
                   } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-900" : "opacity-85"}`}
