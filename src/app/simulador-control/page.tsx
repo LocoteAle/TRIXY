@@ -89,11 +89,11 @@ export default function SimuladorControlPage() {
     return (
       <div className="h-dvh bg-zinc-950 text-white flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-5">
-          <div className="flex flex-col items-center text-center space-y-2">
+          <div className="flex flex-col items-center text-center space-y-2.5">
             <img
-              src="/logo-trixy.png"
+              src="/icono-trixy.png"
               alt="TRIXY Mentor"
-              className="h-12 w-12 object-contain rounded-xl"
+              className="h-14 w-14 object-contain"
             />
             <span className="px-2.5 py-0.5 text-[11px] font-bold uppercase bg-emerald-500/20 text-emerald-400 rounded">
               TRIXY CLINICAL REMOTE
@@ -133,7 +133,11 @@ export default function SimuladorControlPage() {
       <div className="space-y-1.5">
         <div className="flex items-center justify-between bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
           <div className="flex items-center gap-2">
-            <img src="/logo-trixy.png" alt="TRIXY" className="h-6 w-6 rounded object-contain" />
+            <img
+              src="/icono-trixy.png"
+              alt="TRIXY"
+              className="h-6 w-6 object-contain shrink-0"
+            />
             <span className="font-mono font-extrabold text-sm text-amber-400">
               PIN #{connectedPin}
             </span>
@@ -176,7 +180,7 @@ export default function SimuladorControlPage() {
         </div>
       </div>
 
-      {/* 2. Selector de Ritmos en cuadrícula 4x2 (sin ocupar altura de más) */}
+      {/* 2. Selector de Ritmos en cuadrícula */}
       <div className="space-y-1">
         <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
           Ritmo Cardíaco
