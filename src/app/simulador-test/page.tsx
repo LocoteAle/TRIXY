@@ -15,6 +15,8 @@ export default function SimuladorMonitorPage() {
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [showLocalControls, setShowLocalControls] = useState(true);
+  const [alarmMutedSeconds, setAlarmMutedSeconds] = useState<number>(0);
+  const [shockFlash, setShockFlash] = useState<boolean>(false);
 
   const ecgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spo2CanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -23,6 +25,7 @@ export default function SimuladorMonitorPage() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const vitalsRef = useRef<VitalSigns>(vitals);
   const audioEnabledRef = useRef<boolean>(audioEnabled);
+  const alarmMutedRef = useRef<number>(alarmMutedSeconds);
 
   useEffect(() => {
     vitalsRef.current = vitals;
@@ -33,38 +36,22 @@ export default function SimuladorMonitorPage() {
   }, [audioEnabled]);
 
   useEffect(() => {
+    alarmMutedRef.current = alarmMutedSeconds;
+  }, [alarmMutedSeconds]);
+
+  // Cuenta regresiva del silencio de alarma (2 minutos)
+  useEffect(() => {
+    if (alarmMutedSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setAlarmMutedSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [alarmMutedSeconds]);
+
+  useEffect(() => {
     const code = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomCode(code);
   }, []);
-
-  useEffect(() => {
-    if (!roomCode) return;
-
-    const channel = supabase.channel(`sim-room-${roomCode}`, {
-      config: { broadcast: { self: false } },
-    });
-
-    channel
-      .on("broadcast", { event: "update-vitals" }, ({ payload }) => {
-        if (payload?.vitals) {
-          setVitals(payload.vitals);
-          setRemoteConnected(true);
-        }
-      })
-      .on("broadcast", { event: "remote-ping" }, () => {
-        setRemoteConnected(true);
-        channel.send({
-          type: "broadcast",
-          event: "sync-state",
-          payload: { vitals: vitalsRef.current },
-        });
-      })
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [roomCode]);
 
   const getAudioContext = (): AudioContext | null => {
     if (!audioEnabledRef.current) return null;
@@ -82,6 +69,69 @@ export default function SimuladorMonitorPage() {
     }
   };
 
+  // Sonido real de descarga de desfibrilador + destello visual
+  const triggerShockEffect = () => {
+    setShockFlash(true);
+    setTimeout(() => setShockFlash(false), 260);
+
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(1400, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.18);
+
+    gain.gain.setValueAtTime(0.6, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  };
+
+  // Escuchar cambios en tiempo real desde el celular del docente
+  useEffect(() => {
+    if (!roomCode) return;
+
+    const channel = supabase.channel(`sim-room-${roomCode}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on("broadcast", { event: "update-vitals" }, ({ payload }) => {
+        if (payload?.vitals) {
+          setVitals(payload.vitals);
+          setRemoteConnected(true);
+        }
+      })
+      .on("broadcast", { event: "defib-shock" }, ({ payload }) => {
+        setRemoteConnected(true);
+        triggerShockEffect();
+        if (payload?.vitals) {
+          setTimeout(() => {
+            setVitals(payload.vitals);
+          }, 220);
+        }
+      })
+      .on("broadcast", { event: "remote-ping" }, () => {
+        setRemoteConnected(true);
+        channel.send({
+          type: "broadcast",
+          event: "sync-state",
+          payload: { vitals: vitalsRef.current },
+        });
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [roomCode]);
+
   // 1. Bip del Pulso SpO2 (Tono logarítmico idéntico a Mindray / Philips)
   const playPulseBeep = (spo2Value: number) => {
     const ctx = getAudioContext();
@@ -89,7 +139,6 @@ export default function SimuladorMonitorPage() {
 
     const now = ctx.currentTime;
     const clampedSpo2 = Math.max(60, Math.min(100, spo2Value));
-    // 100% = ~660 Hz | 90% = ~505 Hz | 80% = ~385 Hz | 70% = ~295 Hz
     const freq = 230 * Math.pow(2, (clampedSpo2 - 60) / 26);
 
     const oscMain = ctx.createOscillator();
@@ -100,7 +149,6 @@ export default function SimuladorMonitorPage() {
     oscMain.type = "sine";
     oscMain.frequency.setValueAtTime(freq, now);
 
-    // Armónico sutil de altavoz piezoeléctrico hospitalario
     oscOver.type = "triangle";
     oscOver.frequency.setValueAtTime(freq * 2, now);
     overGain.gain.setValueAtTime(0.14, now);
@@ -121,11 +169,11 @@ export default function SimuladorMonitorPage() {
     oscOver.stop(now + 0.072);
   };
 
-  // Helper para tocar tonos de alarma estándar IEC 60601-1-8
   const playAlarmSequence = (
     notes: { time: number; freq: number; dur: number }[],
     volume: number
   ) => {
+    if (alarmMutedRef.current > 0) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -135,7 +183,6 @@ export default function SimuladorMonitorPage() {
       const osc2 = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      // Doble oscilador ligeramente desafinado = timbre metálico real de monitor clínico
       osc1.type = "square";
       osc1.frequency.setValueAtTime(tone.freq, now + tone.time);
 
@@ -158,7 +205,7 @@ export default function SimuladorMonitorPage() {
     });
   };
 
-  // 2. Alarma Amarilla - Prioridad Media (3 tonos: Taquicardia, Bradicardia, Hipotensión, Hipoxia)
+  // 2. Alarma Amarilla - Prioridad Media (3 tonos)
   const playWarningAlarm = () => {
     playAlarmSequence(
       [
@@ -170,7 +217,7 @@ export default function SimuladorMonitorPage() {
     );
   };
 
-  // 3. Alarma Roja - Prioridad Alta (5 tonos 3+2: Paro Cardíaco / FV / TV / Asistolia)
+  // 3. Alarma Roja - Prioridad Alta (5 tonos 3+2)
   const playCriticalAlarm = () => {
     playAlarmSequence(
       [
@@ -184,10 +231,14 @@ export default function SimuladorMonitorPage() {
     );
   };
 
-  // Determinar si hay advertencia amarilla (parámetros fuera de rango sin estar en paro)
   const hasWarningCondition = (v: VitalSigns): boolean => {
     if (isArrestRhythm(v.rhythm)) return false;
-    return v.hr > 120 || (v.hr > 0 && v.hr < 50) || (v.spo2 > 0 && v.spo2 < 90) || (v.sys > 0 && v.sys < 90);
+    return (
+      v.hr > 120 ||
+      (v.hr > 0 && v.hr < 50) ||
+      (v.spo2 > 0 && v.spo2 < 90) ||
+      (v.sys > 0 && v.sys < 90)
+    );
   };
 
   // Curvas matemáticas médicas
@@ -312,7 +363,6 @@ export default function SimuladorMonitorPage() {
         }
       }
 
-      // Gestión de Alarmas Hospitalarias (Roja vs Amarilla)
       if (isArrestRhythm(current.rhythm)) {
         warningAlarmTimer = 0;
         criticalAlarmTimer += dt;
@@ -389,11 +439,7 @@ export default function SimuladorMonitorPage() {
     const next = !audioEnabled;
     setAudioEnabled(next);
     if (next) {
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      }
-      audioCtxRef.current.resume();
+      getAudioContext();
     }
   };
 
@@ -401,15 +447,37 @@ export default function SimuladorMonitorPage() {
   const warning = hasWarningCondition(vitals);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white p-3 md:p-5 flex flex-col justify-between font-sans select-none">
-      {/* Barra Superior */}
+    <div className="min-h-screen bg-zinc-950 text-white p-3 md:p-5 flex flex-col justify-between font-sans select-none relative">
+      {/* Destello visual al aplicar descarga de desfibrilador */}
+      {shockFlash && (
+        <div className="fixed inset-0 bg-white/85 z-50 pointer-events-none flex items-center justify-center">
+          <span className="text-black font-black text-3xl tracking-widest uppercase">
+            ⚡ DESCARGA APLICADA
+          </span>
+        </div>
+      )}
+
+      {/* Barra Superior con Logo TRIXY */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="px-2.5 py-1 text-xs font-bold tracking-wider uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded">
-            TRIXY CLINICAL SIM
-          </span>
-          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-3 py-1 rounded-lg">
-            <span className="text-xs text-zinc-400">PIN Control Remoto:</span>
+          <div className="flex items-center gap-2.5 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
+            <img
+              src="/logo-trixy.png"
+              alt="TRIXY Mentor"
+              className="h-7 w-7 object-contain rounded"
+            />
+            <div className="leading-tight">
+              <span className="text-xs font-black tracking-wider text-white block">
+                TRIXY MENTOR
+              </span>
+              <span className="text-[10px] font-bold tracking-widest uppercase text-emerald-400 block">
+                Clinical Sim
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-3 py-1.5 rounded-xl">
+            <span className="text-xs text-zinc-400">PIN Remoto:</span>
             <span className="text-base font-mono font-extrabold text-amber-400 tracking-widest">
               {roomCode || "----"}
             </span>
@@ -420,28 +488,42 @@ export default function SimuladorMonitorPage() {
               title={remoteConnected ? "Celular conectado" : "Esperando celular"}
             />
           </div>
-          <span className="text-xs text-zinc-500 hidden md:inline">
-            Abrir en celular: <strong className="text-zinc-300">/simulador-control</strong>
-          </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {critical && (
-            <span className="px-3 py-1 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded animate-pulse">
+            <span className="px-3 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded-lg animate-pulse">
               ⚠ ALARMA CRÍTICA
             </span>
           )}
           {!critical && warning && (
-            <span className="px-3 py-1 bg-amber-500 text-black text-xs font-bold uppercase tracking-widest rounded animate-pulse">
-              ⚠ PARÁMETRO FUERA DE RANGO
+            <span className="px-3 py-1.5 bg-amber-500 text-black text-xs font-bold uppercase tracking-widest rounded-lg animate-pulse">
+              ⚠ FUERA DE RANGO
             </span>
           )}
+
+          {(critical || warning) && audioEnabled && (
+            <button
+              onClick={() => setAlarmMutedSeconds(alarmMutedSeconds > 0 ? 0 : 120)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                alarmMutedSeconds > 0
+                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                  : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+              }`}
+            >
+              {alarmMutedSeconds > 0
+                ? `🔕 Silencio (${alarmMutedSeconds}s)`
+                : "🔕 Silenciar Alarma 2m"}
+            </button>
+          )}
+
           <button
             onClick={() => setShowLocalControls(!showLocalControls)}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-300 hover:bg-zinc-700 cursor-pointer"
           >
             {showLocalControls ? "Ocultar Botones" : "Mostrar Botones"}
           </button>
+
           <button
             onClick={toggleAudio}
             className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer ${
@@ -459,7 +541,6 @@ export default function SimuladorMonitorPage() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 my-3 flex-1">
         {/* Ondas (3 columnas) */}
         <div className="lg:col-span-3 flex flex-col gap-3">
-          {/* ECG */}
           <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
             <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-emerald-400">
               <span className="font-bold">ECG II</span>
@@ -471,7 +552,6 @@ export default function SimuladorMonitorPage() {
             <canvas ref={ecgCanvasRef} width={760} height={125} className="w-full h-28" />
           </div>
 
-          {/* SpO2 */}
           <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
             <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-sky-400">
               <span className="font-bold">PLETH (SpO2)</span>
@@ -480,7 +560,6 @@ export default function SimuladorMonitorPage() {
             <canvas ref={spo2CanvasRef} width={760} height={110} className="w-full h-24" />
           </div>
 
-          {/* Capnografía ETCO2 */}
           <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
             <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-yellow-400">
               <span className="font-bold">CAPNOGRAFÍA (ETCO2)</span>
@@ -492,7 +571,6 @@ export default function SimuladorMonitorPage() {
 
         {/* Números (1 columna) */}
         <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
-          {/* FC */}
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
               <span>FC (ECG)</span>
@@ -503,7 +581,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* SpO2 */}
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-sky-400 text-xs font-bold">
               <span>SpO2</span>
@@ -514,7 +591,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* PANI */}
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
               <span>PANI (PA)</span>
@@ -528,7 +604,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* ETCO2 y RESP */}
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
               <span>ETCO2 / RESP</span>
