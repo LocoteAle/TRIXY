@@ -4,11 +4,13 @@ interface RoomState {
   vitals: unknown;
   shockCount: number;
   nibpTriggerCount: number;
+  nextShockConverts: boolean;
   defibState: {
+    mode: "defib" | "cardioversion";
+    syncMode: boolean;
     energy: number;
     charging: boolean;
     charged: boolean;
-    syncMode: boolean;
   };
   updatedAt: number;
 }
@@ -31,6 +33,7 @@ export async function GET(req: NextRequest) {
     vitals: room.vitals,
     shockCount: room.shockCount,
     nibpTriggerCount: room.nibpTriggerCount,
+    nextShockConverts: room.nextShockConverts,
     defibState: room.defibState,
     updatedAt: room.updatedAt,
   });
@@ -39,7 +42,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { pin, vitals, shock, triggerNibp, defibState } = body;
+    const { pin, vitals, shock, triggerNibp, defibState, nextShockConverts } = body;
 
     if (!pin) {
       return NextResponse.json({ error: "Missing pin" }, { status: 400 });
@@ -55,12 +58,18 @@ export async function POST(req: NextRequest) {
       vitals: vitals ?? prev?.vitals,
       shockCount: nextShockCount,
       nibpTriggerCount: nextNibpCount,
-      defibState: defibState ?? prev?.defibState ?? {
-        energy: 200,
-        charging: false,
-        charged: false,
-        syncMode: false,
-      },
+      nextShockConverts:
+        typeof nextShockConverts === "boolean"
+          ? nextShockConverts
+          : prev?.nextShockConverts ?? true,
+      defibState: defibState ??
+        prev?.defibState ?? {
+          mode: "defib",
+          syncMode: false,
+          energy: 200,
+          charging: false,
+          charged: false,
+        },
       updatedAt: Date.now(),
     });
 
