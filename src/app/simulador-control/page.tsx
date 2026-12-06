@@ -3,9 +3,15 @@
 import React, { useEffect, useState } from "react";
 import { RhythmType, VitalSigns, RHYTHM_PRESETS } from "@/lib/simulador";
 
-type ActiveModal = null | "hr" | "spo2" | "bp" | "resp" | "defib";
+type ActiveModal = null | "hr" | "spo2" | "bp" | "resp";
 
-const ENERGY_LEVELS = [2, 5, 10, 20, 50, 100, 150, 200];
+interface StudentDefibStatus {
+  mode: "defib" | "cardioversion";
+  syncMode: boolean;
+  energy: number;
+  charging: boolean;
+  charged: boolean;
+}
 
 export default function SimuladorControlPage() {
   const [pinInput, setPinInput] = useState("");
@@ -14,11 +20,15 @@ export default function SimuladorControlPage() {
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  // Estado del desfibrilador en el control
-  const [energy, setEnergy] = useState<number>(200);
-  const [charging, setCharging] = useState<boolean>(false);
-  const [charged, setCharged] = useState<boolean>(false);
-  const [syncMode, setSyncMode] = useState<boolean>(false);
+  // Configuración del docente: qué pasa cuando el estudiante dispara la descarga
+  const [nextShockConverts, setNextShockConverts] = useState<boolean>(true);
+  const [studentDefib, setStudentDefib] = useState<StudentDefibStatus>({
+    mode: "defib",
+    syncMode: false,
+    energy: 200,
+    charging: false,
+    charged: false,
+  });
 
   // Detectar ?pin=XXXX automáticamente al escanear QR
   useEffect(() => {
@@ -31,46 +41,43 @@ export default function SimuladorControlPage() {
     }
   }, []);
 
-  // Sincronizar estado inicial al conectar
+  // Polling continuo para ver cuando el estudiante cambia ritmos, carga o descarga
   useEffect(() => {
     if (!connectedPin) return;
-    const syncInitial = async () => {
+
+    const pollRoom = async () => {
       try {
         const res = await fetch(`/api/simulador?pin=${connectedPin}`, { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           setOnline(true);
           if (data.vitals) setVitals(data.vitals);
+          if (data.defibState) setStudentDefib(data.defibState);
         }
       } catch {
         setOnline(false);
       }
     };
-    syncInitial();
+
+    pollRoom();
+    const interval = setInterval(pollRoom, 700);
+    return () => clearInterval(interval);
   }, [connectedPin]);
 
   const sendToMonitor = async (
     nextVitals: VitalSigns,
     options?: {
-      shock?: boolean;
       triggerNibp?: boolean;
-      defibOverride?: {
-        energy: number;
-        charging: boolean;
-        charged: boolean;
-        syncMode: boolean;
-      };
+      overrideConverts?: boolean;
     }
   ) => {
     setVitals(nextVitals);
     if (!connectedPin) return;
 
-    const currentDefib = options?.defibOverride ?? {
-      energy,
-      charging,
-      charged,
-      syncMode,
-    };
+    const convertsValue =
+      typeof options?.overrideConverts === "boolean"
+        ? options.overrideConverts
+        : nextShockConverts;
 
     try {
       const res = await fetch("/api/simulador", {
@@ -79,9 +86,8 @@ export default function SimuladorControlPage() {
         body: JSON.stringify({
           pin: connectedPin,
           vitals: nextVitals,
-          shock: options?.shock ?? false,
           triggerNibp: options?.triggerNibp ?? false,
-          defibState: currentDefib,
+          nextShockConverts: convertsValue,
         }),
       });
       if (res.ok) setOnline(true);
@@ -90,46 +96,9 @@ export default function SimuladorControlPage() {
     }
   };
 
-  const handleChargeDefib = () => {
-    if (charging || charged) return;
-    setCharging(true);
-    setCharged(false);
-
-    sendToMonitor(vitals, {
-      defibOverride: { energy, charging: true, charged: false, syncMode },
-    });
-
-    setTimeout(() => {
-      setCharging(false);
-      setCharged(true);
-      sendToMonitor(vitals, {
-        defibOverride: { energy, charging: false, charged: true, syncMode },
-      });
-    }, 2200);
-  };
-
-  const handleDisarmDefib = () => {
-    setCharging(false);
-    setCharged(false);
-    sendToMonitor(vitals, {
-      defibOverride: { energy, charging: false, charged: false, syncMode },
-    });
-  };
-
-  const handleDeliverShock = (convertToSinus: boolean) => {
-    const nextVitals = convertToSinus
-      ? { ...RHYTHM_PRESETS.normal.vitals }
-      : { ...vitals };
-
-    setCharging(false);
-    setCharged(false);
-    setActiveModal(null);
-
-    sendToMonitor(nextVitals, {
-      shock: true,
-      defibOverride: { energy, charging: false, charged: false, syncMode: false },
-    });
-    setSyncMode(false);
+  const handleToggleShockOutcome = (converts: boolean) => {
+    setNextShockConverts(converts);
+    sendToMonitor(vitals, { overrideConverts: converts });
   };
 
   const handleTriggerNibp = () => {
@@ -154,7 +123,6 @@ export default function SimuladorControlPage() {
     sendToMonitor({ ...vitals, [key]: value });
   };
 
-  // Pantalla de conexión manual (por si no usó QR)
   if (!connectedPin) {
     return (
       <div className="min-h-screen bg-zinc-950 text-white flex flex-col justify-center p-5">
@@ -191,8 +159,6 @@ export default function SimuladorControlPage() {
     );
   }
 
-  const isShockable = RHYTHM_PRESETS[vitals.rhythm].isShockable;
-
   return (
     <div className="min-h-screen bg-zinc-950 text-white px-4 py-4 pb-12 w-full max-w-lg mx-auto space-y-4 select-none">
       {/* 1. Cabecera Limpia */}
@@ -223,13 +189,62 @@ export default function SimuladorControlPage() {
         </button>
       </div>
 
-      {/* 2. Tarjetas Interactivas de Parámetros (Tocar para abrir ventana de ajuste) */}
+      {/* 2. Desenlace Programado del Desfibrilador + Telemetría del Estudiante */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Respuesta a Descarga del Estudiante:
+          </span>
+          <span className="text-[11px] font-mono text-amber-400">
+            {studentDefib.mode === "cardioversion" ? "Cardiov." : "Desfib."}{" "}
+            {studentDefib.syncMode ? "[SYNC]" : "[ASYNC]"} • {studentDefib.energy}J
+          </span>
+        </div>
+
+        {(studentDefib.charging || studentDefib.charged) && (
+          <div
+            className={`px-3 py-1.5 rounded-xl text-xs font-black text-center uppercase ${
+              studentDefib.charged
+                ? "bg-red-600 text-white animate-pulse"
+                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+            }`}
+          >
+            {studentDefib.charged
+              ? `⚡ Estudiante cargó ${studentDefib.energy}J (Listo para descargar)`
+              : `⏳ Estudiante cargando ${studentDefib.energy}J...`}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => handleToggleShockOutcome(true)}
+            className={`py-3 px-2.5 rounded-xl text-xs font-bold transition ${
+              nextShockConverts
+                ? "bg-emerald-600 text-white ring-2 ring-white"
+                : "bg-zinc-800 text-zinc-400"
+            }`}
+          >
+            ✓ Positiva (Revierte a Sinusal)
+          </button>
+          <button
+            onClick={() => handleToggleShockOutcome(false)}
+            className={`py-3 px-2.5 rounded-xl text-xs font-bold transition ${
+              !nextShockConverts
+                ? "bg-red-600 text-white ring-2 ring-white"
+                : "bg-zinc-800 text-zinc-400"
+            }`}
+          >
+            ✕ Negativa (Arritmia Persiste)
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Tarjetas Interactivas de Parámetros (Tocar para abrir ventana modal) */}
       <div>
         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block mb-2">
-          Toca un parámetro para ajustar sus valores:
+          Toca un parámetro para ajustar:
         </span>
         <div className="grid grid-cols-2 gap-2.5">
-          {/* Tarjeta FC */}
           <button
             onClick={() => setActiveModal("hr")}
             className="bg-zinc-900 border border-zinc-800 active:border-emerald-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -245,7 +260,6 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
-          {/* Tarjeta SpO2 */}
           <button
             onClick={() => setActiveModal("spo2")}
             className="bg-zinc-900 border border-zinc-800 active:border-sky-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -262,7 +276,6 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
-          {/* Tarjeta PANI */}
           <button
             onClick={() => setActiveModal("bp")}
             className="bg-zinc-900 border border-zinc-800 active:border-rose-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -278,7 +291,6 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
-          {/* Tarjeta ETCO2 / FR */}
           <button
             onClick={() => setActiveModal("resp")}
             className="bg-zinc-900 border border-zinc-800 active:border-yellow-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -296,28 +308,13 @@ export default function SimuladorControlPage() {
         </div>
       </div>
 
-      {/* 3. Botones de Acción Clínica: Desfibrilador y Ciclo PANI */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          onClick={() => setActiveModal("defib")}
-          className={`py-4 px-3 rounded-2xl font-black text-xs tracking-wide uppercase transition active:scale-[0.98] ${
-            charged
-              ? "bg-red-600 text-white animate-bounce"
-              : isShockable
-              ? "bg-red-600 text-white animate-pulse"
-              : "bg-zinc-900 text-white border border-zinc-700"
-          }`}
-        >
-          ⚡ Desfibrilador ({energy}J)
-        </button>
-
-        <button
-          onClick={handleTriggerNibp}
-          className="py-4 px-3 rounded-2xl font-bold text-xs tracking-wide uppercase bg-rose-950/70 text-rose-200 border border-rose-800/70 active:scale-[0.98] transition"
-        >
-          🩺 Inflar PANI Ahora
-        </button>
-      </div>
+      {/* Botón rápido de PANI */}
+      <button
+        onClick={handleTriggerNibp}
+        className="w-full py-3.5 px-3 rounded-2xl font-bold text-xs tracking-wide uppercase bg-rose-950/70 text-rose-200 border border-rose-800/70 active:scale-[0.98] transition"
+      >
+        🩺 Iniciar Ciclo de Inflado PANI
+      </button>
 
       {/* 4. Selector de Ritmos / Escenarios */}
       <div className="space-y-2">
@@ -347,7 +344,6 @@ export default function SimuladorControlPage() {
       {activeModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-700 rounded-3xl p-5 space-y-5 shadow-2xl">
-            {/* Modal: Frecuencia Cardíaca (de 1 en 1 y de 5 en 5) */}
             {activeModal === "hr" && (
               <>
                 <div className="flex justify-between items-center">
@@ -376,7 +372,6 @@ export default function SimuladorControlPage() {
                   className="w-full accent-emerald-500 h-2 bg-zinc-800 rounded-lg"
                 />
 
-                {/* Ajuste fino de 1 en 1 y 5 en 5 */}
                 <div className="grid grid-cols-4 gap-2">
                   <button
                     onClick={() => adjustValue("hr", -5, 0, 240)}
@@ -406,7 +401,6 @@ export default function SimuladorControlPage() {
               </>
             )}
 
-            {/* Modal: SpO2 */}
             {activeModal === "spo2" && (
               <>
                 <div className="flex justify-between items-center">
@@ -463,7 +457,6 @@ export default function SimuladorControlPage() {
               </>
             )}
 
-            {/* Modal: Presión Arterial (Sistólica y Diastólica independientes + Inflar PANI) */}
             {activeModal === "bp" && (
               <>
                 <div className="flex justify-between items-center">
@@ -548,17 +541,9 @@ export default function SimuladorControlPage() {
                     </div>
                   </div>
                 </div>
-
-                <button
-                  onClick={handleTriggerNibp}
-                  className="w-full py-3.5 rounded-2xl bg-rose-600 font-bold text-sm text-white"
-                >
-                  🩺 Iniciar Ciclo de Inflado PANI en Monitor
-                </button>
               </>
             )}
 
-            {/* Modal: Capnografía y Frecuencia Respiratoria */}
             {activeModal === "resp" && (
               <>
                 <div className="flex justify-between items-center">
@@ -638,124 +623,6 @@ export default function SimuladorControlPage() {
                     </div>
                   </div>
                 </div>
-              </>
-            )}
-
-            {/* Modal: Desfibrilador Bifásico Completo */}
-            {activeModal === "defib" && (
-              <>
-                <div className="flex justify-between items-center">
-                  <h2 className="text-lg font-black text-red-400">⚡ Desfibrilador Bifásico</h2>
-                  <button
-                    onClick={() => setActiveModal(null)}
-                    className="px-3 py-1 rounded-xl bg-zinc-800 text-xs font-bold"
-                  >
-                    Cerrar
-                  </button>
-                </div>
-
-                {/* Paso 1: Selector de Energía (Joules) */}
-                <div>
-                  <div className="flex justify-between items-center mb-1.5">
-                    <span className="text-xs font-bold text-zinc-400">
-                      1. Selección de Energía:
-                    </span>
-                    <button
-                      onClick={() => {
-                        const nextSync = !syncMode;
-                        setSyncMode(nextSync);
-                        sendToMonitor(vitals, {
-                          defibOverride: { energy, charging, charged, syncMode: nextSync },
-                        });
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-black ${
-                        syncMode
-                          ? "bg-amber-500 text-black"
-                          : "bg-zinc-800 text-zinc-300 border border-zinc-700"
-                      }`}
-                    >
-                      {syncMode ? "SYNC: ACTIVADO" : "SYNC: OFF"}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {ENERGY_LEVELS.map((j) => (
-                      <button
-                        key={j}
-                        onClick={() => {
-                          setEnergy(j);
-                          setCharged(false);
-                          sendToMonitor(vitals, {
-                            defibOverride: { energy: j, charging: false, charged: false, syncMode },
-                          });
-                        }}
-                        className={`py-2.5 rounded-xl font-mono font-bold text-xs ${
-                          energy === j
-                            ? "bg-amber-500 text-black font-black"
-                            : "bg-zinc-800 text-zinc-200"
-                        }`}
-                      >
-                        {j} J
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Paso 2: Botón Cargar */}
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={handleChargeDefib}
-                    disabled={charging || charged}
-                    className={`py-4 rounded-2xl font-black text-sm uppercase transition ${
-                      charging
-                        ? "bg-amber-600 text-white animate-pulse"
-                        : charged
-                        ? "bg-emerald-700 text-white"
-                        : "bg-amber-500 text-black active:scale-95"
-                    }`}
-                  >
-                    {charging
-                      ? "Cargando..."
-                      : charged
-                      ? `✓ Cargado (${energy}J)`
-                      : `2. Cargar ${energy}J`}
-                  </button>
-
-                  <button
-                    onClick={handleDisarmDefib}
-                    disabled={!charging && !charged}
-                    className="py-4 rounded-2xl font-bold text-xs uppercase bg-zinc-800 text-zinc-300 disabled:opacity-40"
-                  >
-                    Anular Carga
-                  </button>
-                </div>
-
-                {/* Paso 3: Descarga (Se habilita solo cuando está cargado) */}
-                {charged ? (
-                  <div className="space-y-2 pt-1 border-t border-zinc-800">
-                    <span className="text-xs font-bold text-red-400 block text-center uppercase">
-                      3. Equipo Listo — Elige respuesta del paciente tras descarga:
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => handleDeliverShock(true)}
-                        className="py-4 px-2 rounded-2xl bg-emerald-600 font-black text-xs text-white animate-pulse"
-                      >
-                        ⚡ DESCARGA + REVIERTE A SINUSAL
-                      </button>
-                      <button
-                        onClick={() => handleDeliverShock(false)}
-                        className="py-4 px-2 rounded-2xl bg-red-600 font-black text-xs text-white animate-pulse"
-                      >
-                        ⚡ DESCARGA + PERSISTE ARRITMIA
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="py-3 text-center text-xs text-zinc-500 bg-black/50 rounded-xl border border-zinc-800">
-                    Carga el desfibrilador para habilitar el disparo de {energy} Joules
-                  </div>
-                )}
               </>
             )}
           </div>
