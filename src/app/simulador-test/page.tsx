@@ -449,7 +449,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior con Solo el Ícono de Trixy en Blanco */}
+      {/* Barra Superior con tu Ícono PNG Real */}
       <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-zinc-800 pb-3">
         {/* Izquierda: PIN Remoto */}
         <div className="flex items-center justify-center md:justify-start gap-2">
@@ -467,24 +467,13 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Centro: Solo Ícono Geométrico en Blanco (misma altura que las dos filas de texto) */}
+        {/* Centro: Tu Ícono PNG Real + Dos Filas de Texto */}
         <div className="flex items-center justify-center gap-3">
-          <svg
-            viewBox="0 0 64 64"
-            className="h-9 w-9 text-white shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            {/* Escudo / Hexágono superior */}
-            <path d="M12 12 H52 L44 36 L32 54 L20 36 Z" />
-            {/* Brazos internos en Y */}
-            <path d="M16 12 L32 32 L48 12" />
-            <path d="M32 32 V54" />
-            <path d="M21 26 H43" />
-          </svg>
+          <img
+            src="/icono-trixy.png"
+            alt="TRIXY Mentor"
+            className="h-9 w-9 object-contain shrink-0"
+          />
           <div className="leading-none text-left">
             <span className="text-lg font-black tracking-widest text-white block">
               TRIXY MENTOR
