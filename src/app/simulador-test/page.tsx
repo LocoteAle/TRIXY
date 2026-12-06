@@ -8,31 +8,34 @@ import {
   isArrestRhythm,
 } from "@/lib/simulador";
 
-function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="24 18 52 64"
-      className={className}
-      fill="currentColor"
-      aria-label="TRIXY Mentor"
-    >
-      <path d="M26.8 20.5 L41.5 33 H36.5 L30.8 28.2 V33 H26.8 Z" />
-      <path d="M73.2 20.5 L58.5 33 H63.5 L69.2 28.2 V33 H73.2 Z" />
-      <path d="M26.8 34.8 H73.2 V51 L65.2 43 H69.2 V38.6 H30.8 V43 H34.8 L26.8 51 Z" />
-      <path d="M42.6 44.5 L48.5 38.6 H50.8 V79.5 L42.6 71.5 Z" />
-      <path d="M52.8 44.5 H58.6 V65.5 L52.8 71.2 Z" />
-    </svg>
-  );
+interface DefibState {
+  energy: number;
+  charging: boolean;
+  charged: boolean;
+  syncMode: boolean;
 }
 
 export default function SimuladorMonitorPage() {
   const [roomCode, setRoomCode] = useState<string>("");
+  const [controlUrl, setControlUrl] = useState<string>("");
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [showLocalControls, setShowLocalControls] = useState(true);
   const [alarmMutedSeconds, setAlarmMutedSeconds] = useState<number>(0);
   const [shockFlash, setShockFlash] = useState<boolean>(false);
+
+  // Estado PANI (Inflado realista)
+  const [nibpCuffPressure, setNibpCuffPressure] = useState<number | null>(null);
+  const [nibpPhase, setNibpPhase] = useState<"idle" | "inflating" | "deflating">("idle");
+
+  // Estado Desfibrilador
+  const [defibState, setDefibState] = useState<DefibState>({
+    energy: 200,
+    charging: false,
+    charged: false,
+    syncMode: false,
+  });
 
   const ecgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spo2CanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -44,6 +47,9 @@ export default function SimuladorMonitorPage() {
   const alarmMutedRef = useRef<number>(alarmMutedSeconds);
   const lastUpdatedAtRef = useRef<number>(0);
   const lastShockCountRef = useRef<number>(0);
+  const lastNibpCountRef = useRef<number>(0);
+  const prevChargingRef = useRef<boolean>(false);
+  const prevChargedRef = useRef<boolean>(false);
 
   useEffect(() => {
     vitalsRef.current = vitals;
@@ -68,6 +74,9 @@ export default function SimuladorMonitorPage() {
   useEffect(() => {
     const code = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomCode(code);
+    if (typeof window !== "undefined") {
+      setControlUrl(`${window.location.origin}/simulador-control?pin=${code}`);
+    }
   }, []);
 
   const getAudioContext = (): AudioContext | null => {
@@ -86,6 +95,86 @@ export default function SimuladorMonitorPage() {
     }
   };
 
+  // Sonido de bomba neumática PANI (NIBP)
+  const playNibpPumpSound = (durationSec: number) => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const mainGain = ctx.createGain();
+
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(58, now);
+    osc.frequency.linearRampToValueAtTime(76, now + durationSec);
+
+    lfo.type = "sine";
+    lfo.frequency.setValueAtTime(14, now);
+    lfoGain.gain.setValueAtTime(12, now);
+
+    mainGain.gain.setValueAtTime(0.001, now);
+    mainGain.gain.linearRampToValueAtTime(0.16, now + 0.15);
+    mainGain.gain.setValueAtTime(0.16, now + durationSec - 0.15);
+    mainGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    osc.connect(mainGain);
+    mainGain.connect(ctx.destination);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + durationSec + 0.02);
+    lfo.stop(now + durationSec + 0.02);
+  };
+
+  // Sonido silbido ascendente de carga de desfibrilador
+  const playDefibChargeSound = () => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(1950, now + 2.1);
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 1.8);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.15);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 2.2);
+  };
+
+  // Tono continuo de "Desfibrilador Cargado / Listo"
+  const playDefibReadyTone = () => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(1320, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.03);
+    gain.gain.setValueAtTime(0.22, now + 0.45);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.56);
+  };
+
   const triggerShockEffect = () => {
     setShockFlash(true);
     setTimeout(() => setShockFlash(false), 260);
@@ -100,7 +189,7 @@ export default function SimuladorMonitorPage() {
     osc.frequency.setValueAtTime(1400, now);
     osc.frequency.exponentialRampToValueAtTime(140, now + 0.18);
 
-    gain.gain.setValueAtTime(0.6, now);
+    gain.gain.setValueAtTime(0.65, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
     osc.connect(gain);
@@ -109,11 +198,62 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.23);
   };
 
-  // Sincronización HTTP garantizada (funciona en Wi-Fi, LTE y cualquier navegador móvil)
+  // Ciclo visual y sonoro de PANI (NIBP)
+  const startNibpMeasurement = () => {
+    if (nibpPhase !== "idle") return;
+    const targetPeak = Math.max(155, (vitalsRef.current.sys || 120) + 42);
+    setNibpPhase("inflating");
+    setNibpCuffPressure(35);
+    playNibpPumpSound(2.6);
+
+    let current = 35;
+    const inflateTimer = setInterval(() => {
+      current += 18;
+      if (current >= targetPeak) {
+        clearInterval(inflateTimer);
+        setNibpCuffPressure(targetPeak);
+        setNibpPhase("deflating");
+
+        const deflateTimer = setInterval(() => {
+          current -= 22;
+          if (current <= 45) {
+            clearInterval(deflateTimer);
+            setNibpCuffPressure(null);
+            setNibpPhase("idle");
+          } else {
+            setNibpCuffPressure(current);
+          }
+        }, 420);
+      } else {
+        setNibpCuffPressure(current);
+      }
+    }, 320);
+  };
+
+  // Sonidos de estado del desfibrilador
+  useEffect(() => {
+    if (defibState.charging && !prevChargingRef.current) {
+      playDefibChargeSound();
+    }
+    if (defibState.charged && !prevChargedRef.current) {
+      playDefibReadyTone();
+    }
+    prevChargingRef.current = defibState.charging;
+    prevChargedRef.current = defibState.charged;
+  }, [defibState.charging, defibState.charged]);
+
+  useEffect(() => {
+    if (!defibState.charged || !audioEnabled) return;
+    const readyLoop = setInterval(() => {
+      playDefibReadyTone();
+    }, 1400);
+    return () => clearInterval(readyLoop);
+  }, [defibState.charged, audioEnabled]);
+
+  // Sincronización con el Control Remoto
   useEffect(() => {
     if (!roomCode) return;
 
-    // Registrar sala inicial
     fetch("/api/simulador", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -130,6 +270,15 @@ export default function SimuladorMonitorPage() {
           lastUpdatedAtRef.current = data.updatedAt;
           setRemoteConnected(true);
 
+          if (data.defibState) {
+            setDefibState(data.defibState);
+          }
+
+          if (data.nibpTriggerCount > lastNibpCountRef.current) {
+            lastNibpCountRef.current = data.nibpTriggerCount;
+            startNibpMeasurement();
+          }
+
           if (data.shockCount > lastShockCountRef.current) {
             lastShockCountRef.current = data.shockCount;
             triggerShockEffect();
@@ -140,7 +289,7 @@ export default function SimuladorMonitorPage() {
           }
         }
       } catch {
-        // Reintentar en el siguiente ciclo
+        // Reintentar
       }
     }, 350);
 
@@ -462,41 +611,73 @@ export default function SimuladorMonitorPage() {
       {shockFlash && (
         <div className="fixed inset-0 bg-white/85 z-50 pointer-events-none flex items-center justify-center">
           <span className="text-black font-black text-3xl tracking-widest uppercase">
-            ⚡ DESCARGA APLICADA
+            ⚡ DESCARGA {defibState.energy}J APLICADA
           </span>
         </div>
       )}
 
-      {/* Barra Superior */}
-      <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-zinc-800 pb-3">
-        <div className="flex items-center justify-center md:justify-start gap-2">
-          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
-            <span className="text-xs text-zinc-400">PIN Remoto:</span>
-            <span className="text-base font-mono font-extrabold text-amber-400 tracking-widest">
-              {roomCode || "----"}
-            </span>
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
-              }`}
-              title={remoteConnected ? "Celular conectado" : "Listo para recibir celular"}
-            />
+      {/* Barra Superior con QR + PIN */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+        <div className="flex items-center gap-3">
+          {/* Código QR dinámico para enlace con cámara */}
+          {controlUrl && (
+            <div className="bg-white p-1 rounded-lg shrink-0" title="Escanea con tu cámara para controlar">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=96x96&margin=0&data=${encodeURIComponent(
+                  controlUrl
+                )}`}
+                alt="QR Control Remoto"
+                className="w-12 h-12"
+              />
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold tracking-wider uppercase text-emerald-400">
+                VitalSim Pro
+              </span>
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
+                }`}
+              />
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-xs text-zinc-400">PIN:</span>
+              <span className="text-lg font-mono font-extrabold text-amber-400 tracking-widest">
+                {roomCode || "----"}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-3">
-          <TrixyIcon className="h-9 w-9 text-white shrink-0" />
-          <div className="leading-none text-left">
-            <span className="text-lg font-black tracking-widest text-white block">
-              TRIXY MENTOR
+        {/* Estado del Desfibrilador en Pantalla si está activo/cargando */}
+        {(defibState.charging || defibState.charged || defibState.syncMode) && (
+          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-3.5 py-2 rounded-xl">
+            <span className="text-xs font-mono font-bold text-zinc-300">
+              DESFIB: {defibState.energy} J
             </span>
-            <span className="text-[11px] font-bold tracking-[0.26em] uppercase text-emerald-400 block mt-1">
-              Clinical Sim
-            </span>
+            {defibState.syncMode && (
+              <span className="px-2 py-0.5 bg-amber-500 text-black text-[11px] font-black rounded">
+                SYNC
+              </span>
+            )}
+            {defibState.charging && (
+              <span className="px-2.5 py-0.5 bg-amber-600 text-white text-xs font-bold rounded animate-pulse">
+                CARGANDO...
+              </span>
+            )}
+            {defibState.charged && (
+              <span className="px-2.5 py-0.5 bg-red-600 text-white text-xs font-black rounded animate-bounce">
+                ⚡ LISTO {defibState.energy}J
+              </span>
+            )}
           </div>
-        </div>
+        )}
 
-        <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
+        {/* Controles de Alarma, PANI y Sonido */}
+        <div className="flex flex-wrap items-center gap-2">
           {critical && (
             <span className="px-2.5 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-wider rounded-lg animate-pulse">
               ⚠ PARO
@@ -520,6 +701,14 @@ export default function SimuladorMonitorPage() {
               {alarmMutedSeconds > 0 ? `🔕 ${alarmMutedSeconds}s` : "🔕 Silenciar 2m"}
             </button>
           )}
+
+          <button
+            onClick={startNibpMeasurement}
+            disabled={nibpPhase !== "idle"}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-950/80 text-rose-300 border border-rose-800/60 hover:bg-rose-900/60 disabled:opacity-50 cursor-pointer"
+          >
+            {nibpPhase === "idle" ? "🩺 Tomar PANI" : "Mid. PANI..."}
+          </button>
 
           <button
             onClick={() => setShowLocalControls(!showLocalControls)}
@@ -551,6 +740,9 @@ export default function SimuladorMonitorPage() {
               <span className="uppercase text-emerald-300/80">
                 [{RHYTHM_PRESETS[vitals.rhythm].label}]
               </span>
+              {defibState.syncMode && (
+                <span className="text-amber-400 font-bold">▼ SYNC ON</span>
+              )}
             </div>
             <canvas ref={ecgCanvasRef} width={760} height={125} className="w-full h-28" />
           </div>
@@ -572,6 +764,7 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
+        {/* Columna de Valores Numéricos */}
         <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
@@ -593,17 +786,32 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
+          {/* Módulo PANI con Inflado en Tiempo Real */}
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
-              <span>PANI (PA)</span>
+              <span>PANI (NIBP)</span>
               <span>mmHg</span>
             </div>
-            <div className="text-2xl md:text-3xl font-mono font-bold text-rose-400 tracking-tight">
-              {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
-            </div>
-            <div className="text-xs font-mono text-rose-400/70">
-              PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
-            </div>
+
+            {nibpPhase !== "idle" ? (
+              <div className="my-1">
+                <div className="text-xs font-mono uppercase text-amber-400 animate-pulse">
+                  {nibpPhase === "inflating" ? "INFLANDO MANGUITO..." : "DESINFLANDO..."}
+                </div>
+                <div className="text-3xl font-mono font-extrabold text-amber-300">
+                  {nibpCuffPressure} <span className="text-sm font-normal">mmHg</span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="text-2xl md:text-3xl font-mono font-bold text-rose-400 tracking-tight">
+                  {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
+                </div>
+                <div className="text-xs font-mono text-rose-400/70">
+                  PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
