@@ -39,7 +39,6 @@ export default function SimuladorMonitorPage() {
     alarmMutedRef.current = alarmMutedSeconds;
   }, [alarmMutedSeconds]);
 
-  // Cuenta regresiva del silencio de alarma (2 minutos)
   useEffect(() => {
     if (alarmMutedSeconds <= 0) return;
     const timer = setInterval(() => {
@@ -69,7 +68,6 @@ export default function SimuladorMonitorPage() {
     }
   };
 
-  // Sonido real de descarga de desfibrilador + destello visual
   const triggerShockEffect = () => {
     setShockFlash(true);
     setTimeout(() => setShockFlash(false), 260);
@@ -93,7 +91,6 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.23);
   };
 
-  // Escuchar cambios en tiempo real desde el celular del docente
   useEffect(() => {
     if (!roomCode) return;
 
@@ -132,7 +129,6 @@ export default function SimuladorMonitorPage() {
     };
   }, [roomCode]);
 
-  // 1. Bip del Pulso SpO2 (Tono logarítmico idéntico a Mindray / Philips)
   const playPulseBeep = (spo2Value: number) => {
     const ctx = getAudioContext();
     if (!ctx || spo2Value <= 0) return;
@@ -205,7 +201,6 @@ export default function SimuladorMonitorPage() {
     });
   };
 
-  // 2. Alarma Amarilla - Prioridad Media (3 tonos)
   const playWarningAlarm = () => {
     playAlarmSequence(
       [
@@ -217,7 +212,6 @@ export default function SimuladorMonitorPage() {
     );
   };
 
-  // 3. Alarma Roja - Prioridad Alta (5 tonos 3+2)
   const playCriticalAlarm = () => {
     playAlarmSequence(
       [
@@ -241,7 +235,6 @@ export default function SimuladorMonitorPage() {
     );
   };
 
-  // Curvas matemáticas médicas
   const getEcgSample = (phase: number, rhythm: RhythmType, timeSec: number): number => {
     if (rhythm === "asystole") {
       return Math.sin(timeSec * 1.8) * 1.2;
@@ -309,7 +302,6 @@ export default function SimuladorMonitorPage() {
     return -((1 - respPhase) / 0.08) * (height + 4);
   };
 
-  // Motor Gráfico 60 FPS
   useEffect(() => {
     let animationFrameId: number;
     let x = 0;
@@ -457,26 +449,11 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior con Logo TRIXY */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2.5 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
-            <img
-              src="/logo-trixy.png"
-              alt="TRIXY Mentor"
-              className="h-7 w-7 object-contain rounded"
-            />
-            <div className="leading-tight">
-              <span className="text-xs font-black tracking-wider text-white block">
-                TRIXY MENTOR
-              </span>
-              <span className="text-[10px] font-bold tracking-widest uppercase text-emerald-400 block">
-                Clinical Sim
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-3 py-1.5 rounded-xl">
+      {/* Barra Superior con Logo Centrado y Limpio en Blanco */}
+      <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-zinc-800 pb-3">
+        {/* Izquierda: PIN Remoto */}
+        <div className="flex items-center justify-center md:justify-start gap-2">
+          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
             <span className="text-xs text-zinc-400">PIN Remoto:</span>
             <span className="text-base font-mono font-extrabold text-amber-400 tracking-widest">
               {roomCode || "----"}
@@ -490,15 +467,33 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Centro: Solo Icono y Letras en Blanco sin Recuadro */}
+        <div className="flex items-center justify-center gap-2.5">
+          <img
+            src="/logo-trixy.png"
+            alt="TRIXY Mentor"
+            className="h-8 w-8 object-contain invert mix-blend-screen"
+          />
+          <div className="leading-none text-left">
+            <span className="text-base font-black tracking-widest text-white block">
+              TRIXY MENTOR
+            </span>
+            <span className="text-[10px] font-bold tracking-[0.25em] uppercase text-emerald-400 block mt-0.5">
+              Clinical Sim
+            </span>
+          </div>
+        </div>
+
+        {/* Derecha: Alarmas y Controles de Pantalla/Audio */}
+        <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
           {critical && (
-            <span className="px-3 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded-lg animate-pulse">
-              ⚠ ALARMA CRÍTICA
+            <span className="px-2.5 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-wider rounded-lg animate-pulse">
+              ⚠ PARO
             </span>
           )}
           {!critical && warning && (
-            <span className="px-3 py-1.5 bg-amber-500 text-black text-xs font-bold uppercase tracking-widest rounded-lg animate-pulse">
-              ⚠ FUERA DE RANGO
+            <span className="px-2.5 py-1.5 bg-amber-500 text-black text-xs font-bold uppercase tracking-wider rounded-lg animate-pulse">
+              ⚠ ALERTA
             </span>
           )}
 
@@ -511,9 +506,7 @@ export default function SimuladorMonitorPage() {
                   : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
               }`}
             >
-              {alarmMutedSeconds > 0
-                ? `🔕 Silencio (${alarmMutedSeconds}s)`
-                : "🔕 Silenciar Alarma 2m"}
+              {alarmMutedSeconds > 0 ? `🔕 ${alarmMutedSeconds}s` : "🔕 Silenciar 2m"}
             </button>
           )}
 
@@ -526,13 +519,13 @@ export default function SimuladorMonitorPage() {
 
           <button
             onClick={toggleAudio}
-            className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
               audioEnabled
                 ? "bg-emerald-600 text-white"
                 : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
             }`}
           >
-            {audioEnabled ? "🔊 Sonido Activo" : "🔇 Activar Sonido"}
+            {audioEnabled ? "🔊 Activo" : "🔇 Activar Sonido"}
           </button>
         </div>
       </div>
