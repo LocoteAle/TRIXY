@@ -1,52 +1,25 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import {
+  RhythmType,
+  VitalSigns,
+  RHYTHM_PRESETS,
+  isArrestRhythm,
+} from "@/lib/simulador";
 
-type RhythmType = "normal" | "tachycardia" | "bradycardia" | "vfib" | "asystole";
-
-interface VitalSigns {
-  rhythm: RhythmType;
-  hr: number;      // Frecuencia Cardíaca (lpm)
-  spo2: number;    // Saturación de Oxígeno (%)
-  sys: number;     // Presión Sistólica
-  dia: number;     // Presión Diastólica
-  rr: number;      // Frecuencia Respiratoria (rpm)
-}
-
-const PRESETS: Record<RhythmType, { label: string; vitals: VitalSigns; color: string }> = {
-  normal: {
-    label: "Sinusal Normal (Estable)",
-    vitals: { rhythm: "normal", hr: 75, spo2: 98, sys: 120, dia: 80, rr: 16 },
-    color: "bg-emerald-600 hover:bg-emerald-500",
-  },
-  tachycardia: {
-    label: "Taquicardia (Shock / Estrés)",
-    vitals: { rhythm: "tachycardia", hr: 145, spo2: 91, sys: 85, dia: 50, rr: 28 },
-    color: "bg-amber-600 hover:bg-amber-500",
-  },
-  bradycardia: {
-    label: "Bradicardia Severa",
-    vitals: { rhythm: "bradycardia", hr: 38, spo2: 88, sys: 78, dia: 45, rr: 10 },
-    color: "bg-orange-600 hover:bg-orange-500",
-  },
-  vfib: {
-    label: "Fibrilación Ventricular (Paro)",
-    vitals: { rhythm: "vfib", hr: 0, spo2: 0, sys: 0, dia: 0, rr: 0 },
-    color: "bg-red-600 hover:bg-red-500",
-  },
-  asystole: {
-    label: "Asistolia (Línea Plana)",
-    vitals: { rhythm: "asystole", hr: 0, spo2: 0, sys: 0, dia: 0, rr: 0 },
-    color: "bg-zinc-700 hover:bg-zinc-600",
-  },
-};
-
-export default function SimuladorTestPage() {
-  const [vitals, setVitals] = useState<VitalSigns>(PRESETS.normal.vitals);
+export default function SimuladorMonitorPage() {
+  const [roomCode, setRoomCode] = useState<string>("");
+  const [remoteConnected, setRemoteConnected] = useState(false);
+  const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [showLocalControls, setShowLocalControls] = useState(true);
 
   const ecgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spo2CanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const etco2CanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   const audioCtxRef = useRef<AudioContext | null>(null);
   const vitalsRef = useRef<VitalSigns>(vitals);
   const audioEnabledRef = useRef<boolean>(audioEnabled);
@@ -59,12 +32,50 @@ export default function SimuladorTestPage() {
     audioEnabledRef.current = audioEnabled;
   }, [audioEnabled]);
 
-  // Sintetizador de sonido médico (Web Audio API)
-  const playBeep = (spo2Value: number, isAlarm = false) => {
-    if (!audioEnabledRef.current) return;
+  // Generar PIN aleatorio de 4 dígitos al cargar
+  useEffect(() => {
+    const code = Math.floor(1000 + Math.random() * 9000).toString();
+    setRoomCode(code);
+  }, []);
+
+  // Escuchar cambios en tiempo real desde el celular del docente (Supabase Broadcast)
+  useEffect(() => {
+    if (!roomCode) return;
+
+    const channel = supabase.channel(`sim-room-${roomCode}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on("broadcast", { event: "update-vitals" }, ({ payload }) => {
+        if (payload?.vitals) {
+          setVitals(payload.vitals);
+          setRemoteConnected(true);
+        }
+      })
+      .on("broadcast", { event: "remote-ping" }, () => {
+        setRemoteConnected(true);
+        // Responder enviando el estado actual al celular
+        channel.send({
+          type: "broadcast",
+          event: "sync-state",
+          payload: { vitals: vitalsRef.current },
+        });
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [roomCode]);
+
+  // Audio Hospitalario Auténtico (Tono SpO2 logarítmico + Alarmas IEC 60601-1-8)
+  const playPulseBeep = (spo2Value: number) => {
+    if (!audioEnabledRef.current || spo2Value <= 0) return;
     try {
       if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        audioCtxRef.current = new (window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
       }
       const ctx = audioCtxRef.current;
       if (ctx.state === "suspended") ctx.resume();
@@ -72,178 +83,248 @@ export default function SimuladorTestPage() {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      // El tono baja proporcionalmente si cae la saturación de oxígeno (como en monitores reales)
-      const baseFreq = isAlarm ? 880 : Math.max(300, 400 + (spo2Value - 70) * 14);
-      osc.type = isAlarm ? "sawtooth" : "sine";
-      osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
+      // Curva de frecuencia real de monitores multiparámetro (660 Hz en 100%, baja drásticamente bajo 90%)
+      const clampedSpo2 = Math.max(60, Math.min(100, spo2Value));
+      const freq = 260 * Math.pow(2, (clampedSpo2 - 60) / 29);
 
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (isAlarm ? 0.35 : 0.12));
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+
+      // Envolvente corta y limpia sin clics (55ms)
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.09, ctx.currentTime + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.055);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
 
       osc.start();
-      osc.stop(ctx.currentTime + (isAlarm ? 0.35 : 0.12));
+      osc.stop(ctx.currentTime + 0.06);
     } catch {
-      // Ignorar bloqueo de autoplay antes de interacción
+      // Ignorar si no hay interacción previa
     }
   };
 
-  // Función matemática para generar la curva P-QRS-T del ECG
+  const playCriticalAlarm = () => {
+    if (!audioEnabledRef.current) return;
+    try {
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new (window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === "suspended") ctx.resume();
+
+      // Triple tono agudo característico de alarma de prioridad alta en UCI/Emergencias
+      const offsets = [0, 0.14, 0.28];
+      offsets.forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(960, ctx.currentTime + offset);
+
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + offset);
+        gain.gain.linearRampToValueAtTime(0.08, ctx.currentTime + offset + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + offset + 0.1);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.11);
+      });
+    } catch {
+      // Ignorar
+    }
+  };
+
+  // Curvas matemáticas médicas
   const getEcgSample = (phase: number, rhythm: RhythmType, timeSec: number): number => {
     if (rhythm === "asystole") {
-      return Math.sin(timeSec * 2) * 1.5; // Pequeña deriva basal realista
+      return Math.sin(timeSec * 1.8) * 1.2;
     }
     if (rhythm === "vfib") {
-      // Caos eléctrico irregular típico de Fibrilación Ventricular
       return (
-        Math.sin(timeSec * 23) * 18 +
-        Math.sin(timeSec * 37) * 12 +
-        Math.cos(timeSec * 13) * 15
+        Math.sin(timeSec * 22) * 17 +
+        Math.sin(timeSec * 35) * 12 +
+        Math.cos(timeSec * 14) * 14
       );
     }
+    if (rhythm === "vtach") {
+      // Complejos QRS anchos, rápidos y monomórficos
+      if (phase < 0.45) {
+        return -Math.sin((phase / 0.45) * Math.PI) * 52;
+      }
+      return Math.sin(((phase - 0.45) / 0.55) * Math.PI) * 24;
+    }
 
-    // Ritmos organizados (Normal, Taquicardia, Bradicardia)
-    // phase va de 0 a 1 dentro de cada latido
     let y = 0;
-    // Onda P (despolarización auricular)
-    if (phase > 0.12 && phase < 0.22) {
-      const pPhase = (phase - 0.12) / 0.1;
-      y -= Math.sin(pPhase * Math.PI) * 8;
+    // En Fibrilación Auricular no hay onda P definida, hay ondas f finas
+    if (rhythm === "afib") {
+      y += Math.sin(timeSec * 42) * 2.5 + Math.cos(timeSec * 29) * 2;
+    } else if (phase > 0.12 && phase < 0.22) {
+      y -= Math.sin(((phase - 0.12) / 0.1) * Math.PI) * 8;
     }
-    // Onda Q
-    else if (phase >= 0.26 && phase < 0.28) {
-      const qPhase = (phase - 0.26) / 0.02;
-      y += Math.sin(qPhase * Math.PI) * 7;
-    }
-    // Onda R (pico alto principal)
-    else if (phase >= 0.28 && phase < 0.32) {
-      const rPhase = (phase - 0.28) / 0.04;
-      y -= Math.sin(rPhase * Math.PI) * 58;
-    }
-    // Onda S
-    else if (phase >= 0.32 && phase < 0.35) {
-      const sPhase = (phase - 0.32) / 0.03;
-      y += Math.sin(sPhase * Math.PI) * 14;
-    }
-    // Onda T (repolarización ventricular)
-    else if (phase >= 0.45 && phase < 0.62) {
-      const tPhase = (phase - 0.45) / 0.17;
-      y -= Math.sin(tPhase * Math.PI) * 14;
+
+    // Complejo QRS (en AESP es ligeramente más ancho y de menor voltaje)
+    const qrsScale = rhythm === "pea" ? 0.65 : 1;
+    if (phase >= 0.26 && phase < 0.28) {
+      y += Math.sin(((phase - 0.26) / 0.02) * Math.PI) * 7 * qrsScale;
+    } else if (phase >= 0.28 && phase < 0.32) {
+      y -= Math.sin(((phase - 0.28) / 0.04) * Math.PI) * 58 * qrsScale;
+    } else if (phase >= 0.32 && phase < 0.35) {
+      y += Math.sin(((phase - 0.32) / 0.03) * Math.PI) * 14 * qrsScale;
+    } else if (phase >= 0.45 && phase < 0.62) {
+      y -= Math.sin(((phase - 0.45) / 0.17) * Math.PI) * 14 * qrsScale;
     }
     return y;
   };
 
-  // Función matemática para onda de pulso (Pletismografía SpO2)
-  const getSpo2Sample = (phase: number, rhythm: RhythmType): number => {
-    if (rhythm === "vfib" || rhythm === "asystole") return 0;
-    // La onda de pulso aparece ligeramente retrasada respecto al QRS (~0.35)
+  const getSpo2Sample = (phase: number, rhythm: RhythmType, spo2: number): number => {
+    if (isArrestRhythm(rhythm) || spo2 <= 0) return 0;
+    const ampScale = Math.max(0.35, spo2 / 100);
     const shifted = (phase + 0.65) % 1;
     if (shifted < 0.25) {
-      return -Math.sin((shifted / 0.25) * Math.PI) * 34;
+      return -Math.sin((shifted / 0.25) * Math.PI) * 32 * ampScale;
     }
     if (shifted >= 0.25 && shifted < 0.55) {
-      // Muesca dicrótica característica del pulso arterial
       const decay = (shifted - 0.25) / 0.3;
-      const dicrotic = Math.sin(decay * Math.PI * 2) * 4;
-      return -(1 - decay) * 18 - dicrotic;
+      const dicrotic = Math.sin(decay * Math.PI * 2) * 3.5;
+      return (-(1 - decay) * 17 - dicrotic) * ampScale;
     }
     return 0;
   };
 
-  // Motor de animación a 60 FPS en Canvas
+  const getEtco2Sample = (respPhase: number, etco2: number): number => {
+    if (etco2 <= 0) return 0;
+    const height = Math.min(48, (etco2 / 45) * 38);
+    // Meseta alveolar rectangular característica de la capnografía
+    if (respPhase < 0.45) return 0; // Inspiración (línea base 0)
+    if (respPhase < 0.52) {
+      // Subida espiratoria rápida
+      return -((respPhase - 0.45) / 0.07) * height;
+    }
+    if (respPhase < 0.92) {
+      // Meseta alveolar con ligera pendiente ascendente
+      const slope = ((respPhase - 0.52) / 0.4) * 4;
+      return -(height + slope);
+    }
+    // Caída inspiratoria rápida
+    return -((1 - respPhase) / 0.08) * (height + 4);
+  };
+
+  // Motor Gráfico 60 FPS
   useEffect(() => {
     let animationFrameId: number;
     let x = 0;
     let lastTime = performance.now();
     let beatPhase = 0;
+    let respPhase = 0;
     let beepTriggeredInBeat = false;
     let alarmTimer = 0;
+    let afibJitter = 1;
 
     const ecgCanvas = ecgCanvasRef.current;
     const spo2Canvas = spo2CanvasRef.current;
-    if (!ecgCanvas || !spo2Canvas) return;
+    const etco2Canvas = etco2CanvasRef.current;
+    if (!ecgCanvas || !spo2Canvas || !etco2Canvas) return;
 
     const ecgCtx = ecgCanvas.getContext("2d");
     const spo2Ctx = spo2Canvas.getContext("2d");
-    if (!ecgCtx || !spo2Ctx) return;
+    const etco2Ctx = etco2Canvas.getContext("2d");
+    if (!ecgCtx || !spo2Ctx || !etco2Ctx) return;
 
-    let prevEcgY = ecgCanvas.height / 2 + 15;
-    let prevSpo2Y = spo2Canvas.height / 2 + 15;
+    let prevEcgY = ecgCanvas.height / 2 + 16;
+    let prevSpo2Y = spo2Canvas.height / 2 + 16;
+    let prevEtco2Y = etco2Canvas.height - 16;
 
     const render = (now: number) => {
-      const dt = (now - lastTime) / 1000;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       const current = vitalsRef.current;
 
       const width = ecgCanvas.width;
-      const speed = 135; // píxeles por segundo
+      const speed = 135;
       const nextX = x + speed * dt;
 
-      // Calcular avance del latido
       if (current.hr > 0) {
-        const beatsPerSec = current.hr / 60;
+        const effectiveHr = current.rhythm === "afib" ? current.hr * afibJitter : current.hr;
+        const beatsPerSec = effectiveHr / 60;
         beatPhase += beatsPerSec * dt;
+
         if (beatPhase >= 1) {
           beatPhase -= 1;
           beepTriggeredInBeat = false;
+          // Irregularidad RR realista en Fibrilación Auricular
+          afibJitter = 0.72 + Math.random() * 0.65;
         }
-        // Disparar sonido exactamente en el pico R (phase ~ 0.30)
+
         if (beatPhase >= 0.3 && !beepTriggeredInBeat) {
           beepTriggeredInBeat = true;
-          playBeep(current.spo2, false);
-        }
-      } else {
-        // Alarma crítica cada 1.2s en paro
-        alarmTimer += dt;
-        if (alarmTimer >= 1.2) {
-          alarmTimer = 0;
-          playBeep(0, true);
+          if (!isArrestRhythm(current.rhythm)) {
+            playPulseBeep(current.spo2);
+          }
         }
       }
 
-      const ecgCenterY = ecgCanvas.height / 2 + 18;
-      const spo2CenterY = spo2Canvas.height / 2 + 18;
+      if (isArrestRhythm(current.rhythm)) {
+        alarmTimer += dt;
+        if (alarmTimer >= 1.6) {
+          alarmTimer = 0;
+          playCriticalAlarm();
+        }
+      } else {
+        alarmTimer = 0;
+      }
+
+      // Ciclo respiratorio para capnografía (si está intubado con RCP puede haber ETCO2 aún con RR=0)
+      const effectiveRr = current.rr > 0 ? current.rr : current.etco2 > 0 ? 10 : 0;
+      if (effectiveRr > 0) {
+        respPhase = (respPhase + (effectiveRr / 60) * dt) % 1;
+      }
+
+      const ecgCenterY = ecgCanvas.height / 2 + 16;
+      const spo2CenterY = spo2Canvas.height / 2 + 16;
+      const etco2BaseY = etco2Canvas.height - 14;
 
       const ecgY = ecgCenterY + getEcgSample(beatPhase, current.rhythm, now / 1000);
-      const spo2Y = spo2CenterY + getSpo2Sample(beatPhase, current.rhythm);
+      const spo2Y = spo2CenterY + getSpo2Sample(beatPhase, current.rhythm, current.spo2);
+      const etco2Y = etco2BaseY + getEtco2Sample(respPhase, current.etco2);
 
-      // Borrar franja delante del cursor (efecto barrido clásico de hospital)
       const clearWidth = 22;
       ecgCtx.clearRect(x, 0, clearWidth, ecgCanvas.height);
       spo2Ctx.clearRect(x, 0, clearWidth, spo2Canvas.height);
+      etco2Ctx.clearRect(x, 0, clearWidth, etco2Canvas.height);
 
-      // Dibujar línea ECG (Verde fosforescente)
-      ecgCtx.strokeStyle = "#22c55e";
-      ecgCtx.lineWidth = 2.5;
-      ecgCtx.lineCap = "round";
-      ecgCtx.beginPath();
       if (nextX < width) {
+        // ECG (Verde)
+        ecgCtx.strokeStyle = "#22c55e";
+        ecgCtx.lineWidth = 2.4;
+        ecgCtx.beginPath();
         ecgCtx.moveTo(x, prevEcgY);
         ecgCtx.lineTo(nextX, ecgY);
         ecgCtx.stroke();
-      }
 
-      // Dibujar línea SpO2 (Cian)
-      spo2Ctx.strokeStyle = "#38bdf8";
-      spo2Ctx.lineWidth = 2.5;
-      spo2Ctx.lineCap = "round";
-      spo2Ctx.beginPath();
-      if (nextX < width) {
+        // SpO2 (Cian)
+        spo2Ctx.strokeStyle = "#38bdf8";
+        spo2Ctx.lineWidth = 2.4;
+        spo2Ctx.beginPath();
         spo2Ctx.moveTo(x, prevSpo2Y);
         spo2Ctx.lineTo(nextX, spo2Y);
         spo2Ctx.stroke();
+
+        // ETCO2 (Amarillo)
+        etco2Ctx.strokeStyle = "#facc15";
+        etco2Ctx.lineWidth = 2.4;
+        etco2Ctx.beginPath();
+        etco2Ctx.moveTo(x, prevEtco2Y);
+        etco2Ctx.lineTo(nextX, etco2Y);
+        etco2Ctx.stroke();
       }
 
-      if (nextX >= width) {
-        x = 0;
-      } else {
-        x = nextX;
-      }
-
+      x = nextX >= width ? 0 : nextX;
       prevEcgY = ecgY;
       prevSpo2Y = spo2Y;
+      prevEtco2Y = etco2Y;
 
       animationFrameId = requestAnimationFrame(render);
     };
@@ -256,36 +337,56 @@ export default function SimuladorTestPage() {
     const next = !audioEnabled;
     setAudioEnabled(next);
     if (next) {
-      // Inicializar AudioContext en el clic del usuario
       if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        audioCtxRef.current = new (window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
       }
       audioCtxRef.current.resume();
     }
   };
 
-  const isCritical = vitals.rhythm === "vfib" || vitals.rhythm === "asystole";
+  const critical = isArrestRhythm(vitals.rhythm);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white p-4 md:p-6 flex flex-col justify-between font-sans select-none">
+    <div className="min-h-screen bg-zinc-950 text-white p-3 md:p-5 flex flex-col justify-between font-sans select-none">
       {/* Barra Superior */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="px-2.5 py-1 text-xs font-bold tracking-wider uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded">
             TRIXY CLINICAL SIM
           </span>
-          <span className="text-sm text-zinc-400">Paciente: Adulto / Emergencia Prehospitalaria</span>
+          <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-3 py-1 rounded-lg">
+            <span className="text-xs text-zinc-400">PIN Control Remoto:</span>
+            <span className="text-base font-mono font-extrabold text-amber-400 tracking-widest">
+              {roomCode || "----"}
+            </span>
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-zinc-600"
+              }`}
+              title={remoteConnected ? "Celular conectado" : "Esperando celular"}
+            />
+          </div>
+          <span className="text-xs text-zinc-500 hidden md:inline">
+            Abrir en celular: <strong className="text-zinc-300">/simulador-control</strong>
+          </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          {isCritical && (
+        <div className="flex items-center gap-2">
+          {critical && (
             <span className="px-3 py-1 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded animate-pulse">
-              ⚠ ALARMA CRÍTICA: PARO CARDÍACO
+              ⚠ ALARMA CRÍTICA
             </span>
           )}
           <button
+            onClick={() => setShowLocalControls(!showLocalControls)}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-300 hover:bg-zinc-700 cursor-pointer"
+          >
+            {showLocalControls ? "Ocultar Botones" : "Mostrar Botones"}
+          </button>
+          <button
             onClick={toggleAudio}
-            className={`px-4 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer ${
+            className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition cursor-pointer ${
               audioEnabled
                 ? "bg-emerald-600 text-white"
                 : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
@@ -296,61 +397,72 @@ export default function SimuladorTestPage() {
         </div>
       </div>
 
-      {/* Pantalla Principal del Monitor Multiparámetro */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 my-4 flex-1">
-        {/* Columna Izquierda (3/4): Ondas en Tiempo Real */}
-        <div className="lg:col-span-3 flex flex-col gap-4">
-          {/* Canal ECG */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center">
-            <div className="absolute top-2 left-3 flex items-center gap-4 text-xs font-mono text-emerald-400">
+      {/* Monitor Multiparámetro */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 my-3 flex-1">
+        {/* Ondas (3 columnas) */}
+        <div className="lg:col-span-3 flex flex-col gap-3">
+          {/* ECG */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
+            <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-emerald-400">
               <span className="font-bold">ECG II</span>
               <span>25 mm/s</span>
-              <span className="uppercase text-emerald-300/80">[{PRESETS[vitals.rhythm].label}]</span>
+              <span className="uppercase text-emerald-300/80">
+                [{RHYTHM_PRESETS[vitals.rhythm].label}]
+              </span>
             </div>
-            <canvas ref={ecgCanvasRef} width={750} height={150} className="w-full h-36" />
+            <canvas ref={ecgCanvasRef} width={760} height={125} className="w-full h-28" />
           </div>
 
-          {/* Canal Pletismografía SpO2 */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center">
-            <div className="absolute top-2 left-3 flex items-center gap-4 text-xs font-mono text-sky-400">
+          {/* SpO2 */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
+            <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-sky-400">
               <span className="font-bold">PLETH (SpO2)</span>
               <span>PULSO</span>
             </div>
-            <canvas ref={spo2CanvasRef} width={750} height={130} className="w-full h-32" />
+            <canvas ref={spo2CanvasRef} width={760} height={110} className="w-full h-24" />
+          </div>
+
+          {/* Capnografía ETCO2 */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center">
+            <div className="absolute top-2 left-3 flex items-center gap-3 text-xs font-mono text-yellow-400">
+              <span className="font-bold">CAPNOGRAFÍA (ETCO2)</span>
+              <span>mmHg</span>
+            </div>
+            <canvas ref={etco2CanvasRef} width={760} height={105} className="w-full h-24" />
           </div>
         </div>
 
-        {/* Columna Derecha (1/4): Valores Numéricos Grandes */}
-        <div className="flex flex-col gap-3">
-          {/* Frecuencia Cardíaca */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-4 flex flex-col justify-between">
+        {/* Números (1 columna) */}
+        <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
+          {/* FC */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
               <span>FC (ECG)</span>
               <span>lpm</span>
             </div>
-            <div className="text-5xl md:text-6xl font-mono font-bold text-emerald-400 tracking-tighter my-1">
+            <div className="text-4xl md:text-5xl font-mono font-bold text-emerald-400 tracking-tighter">
               {vitals.hr > 0 ? vitals.hr : "---"}
             </div>
           </div>
 
-          {/* Saturación de Oxígeno */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-4 flex flex-col justify-between">
+          {/* SpO2 */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-sky-400 text-xs font-bold">
               <span>SpO2</span>
               <span>%</span>
             </div>
-            <div className="text-5xl md:text-6xl font-mono font-bold text-sky-400 tracking-tighter my-1">
+            <div className="text-4xl md:text-5xl font-mono font-bold text-sky-400 tracking-tighter">
               {vitals.spo2 > 0 ? vitals.spo2 : "---"}
             </div>
           </div>
 
-          {/* Presión Arterial No Invasiva (PANI) */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-4 flex flex-col justify-between">
+          {/* PANI */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
               <span>PANI (PA)</span>
               <span>mmHg</span>
             </div>
-            <div className="text-3xl md:text-4xl font-mono font-bold text-rose-400 tracking-tight my-1">
+            <div className="text-2xl md:text-3xl font-mono font-bold text-rose-400 tracking-tight">
               {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
             </div>
             <div className="text-xs font-mono text-rose-400/70">
@@ -358,42 +470,46 @@ export default function SimuladorTestPage() {
             </div>
           </div>
 
-          {/* Frecuencia Respiratoria */}
-          <div className="bg-black border border-zinc-800 rounded-xl p-4 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-amber-400 text-xs font-bold">
-              <span>RESP</span>
-              <span>rpm</span>
+          {/* ETCO2 y RESP */}
+          <div className="bg-black border border-zinc-800 rounded-xl p-3.5 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
+              <span>ETCO2 / RESP</span>
+              <span>mmHg | rpm</span>
             </div>
-            <div className="text-4xl font-mono font-bold text-amber-400 tracking-tight my-1">
-              {vitals.rr > 0 ? vitals.rr : "--"}
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-3xl md:text-4xl font-mono font-bold text-yellow-400">
+                {vitals.etco2 > 0 ? vitals.etco2 : "--"}
+              </span>
+              <span className="text-2xl font-mono font-bold text-amber-400">
+                {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Panel de Control Rápido (Simulando lo que luego irá en el celular del Docente) */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">
-          Panel de Control Docente (Prueba de Escenarios)
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {(Object.keys(PRESETS) as RhythmType[]).map((key) => {
-            const preset = PRESETS[key];
-            const active = vitals.rhythm === key;
-            return (
-              <button
-                key={key}
-                onClick={() => setVitals(preset.vitals)}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition cursor-pointer ${
-                  preset.color
-                } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-900" : "opacity-85"}`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
+      {/* Controles locales opcionales (se pueden ocultar cuando se proyecta) */}
+      {showLocalControls && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
+              const preset = RHYTHM_PRESETS[key];
+              const active = vitals.rhythm === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => setVitals(preset.vitals)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
+                    preset.badgeColor
+                  } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-900" : "opacity-85"}`}
+                >
+                  {preset.shortLabel}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
