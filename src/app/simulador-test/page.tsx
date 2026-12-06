@@ -1,14 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import {
   RhythmType,
   VitalSigns,
   RHYTHM_PRESETS,
   isArrestRhythm,
 } from "@/lib/simulador";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 
 function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
   return (
@@ -29,7 +27,6 @@ function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
 
 export default function SimuladorMonitorPage() {
   const [roomCode, setRoomCode] = useState<string>("");
-  const [channelReady, setChannelReady] = useState(false);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -45,7 +42,8 @@ export default function SimuladorMonitorPage() {
   const vitalsRef = useRef<VitalSigns>(vitals);
   const audioEnabledRef = useRef<boolean>(audioEnabled);
   const alarmMutedRef = useRef<number>(alarmMutedSeconds);
-  const channelRef = useRef<RealtimeChannel | null>(null);
+  const lastUpdatedAtRef = useRef<number>(0);
+  const lastShockCountRef = useRef<number>(0);
 
   useEffect(() => {
     vitalsRef.current = vitals;
@@ -111,64 +109,52 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.23);
   };
 
-  // Suscripción robusta a Supabase Realtime Broadcast
+  // Sincronización HTTP garantizada (funciona en Wi-Fi, LTE y cualquier navegador móvil)
   useEffect(() => {
     if (!roomCode) return;
 
-    const channel = supabase.channel(`trixy-sim-${roomCode}`, {
-      config: {
-        broadcast: { ack: false, self: false },
-      },
-    });
+    // Registrar sala inicial
+    fetch("/api/simulador", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: roomCode, vitals: vitalsRef.current }),
+    }).catch(() => {});
 
-    channel
-      .on("broadcast", { event: "update-vitals" }, (msg) => {
-        const next = msg?.payload?.vitals;
-        if (next) {
-          setVitals(next);
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/simulador?pin=${roomCode}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (data.connected && data.updatedAt > lastUpdatedAtRef.current) {
+          lastUpdatedAtRef.current = data.updatedAt;
           setRemoteConnected(true);
-        }
-      })
-      .on("broadcast", { event: "defib-shock" }, (msg) => {
-        setRemoteConnected(true);
-        triggerShockEffect();
-        const next = msg?.payload?.vitals;
-        if (next) {
-          setTimeout(() => setVitals(next), 220);
-        }
-      })
-      .on("broadcast", { event: "remote-ping" }, () => {
-        setRemoteConnected(true);
-        channel.send({
-          type: "broadcast",
-          event: "sync-state",
-          payload: { vitals: vitalsRef.current },
-        });
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          setChannelReady(true);
-        } else if (status === "CLOSED" || status === "CHANNEL_ERROR") {
-          setChannelReady(false);
-        }
-      });
 
-    channelRef.current = channel;
+          if (data.shockCount > lastShockCountRef.current) {
+            lastShockCountRef.current = data.shockCount;
+            triggerShockEffect();
+          }
 
-    return () => {
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-    };
+          if (data.vitals) {
+            setVitals(data.vitals);
+          }
+        }
+      } catch {
+        // Reintentar en el siguiente ciclo
+      }
+    }, 350);
+
+    return () => clearInterval(interval);
   }, [roomCode]);
 
-  const updateLocalAndBroadcast = (nextVitals: VitalSigns) => {
+  const updateLocal = (nextVitals: VitalSigns) => {
     setVitals(nextVitals);
-    if (channelRef.current) {
-      channelRef.current.send({
-        type: "broadcast",
-        event: "sync-state",
-        payload: { vitals: nextVitals },
-      });
+    if (roomCode) {
+      fetch("/api/simulador", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: roomCode, vitals: nextVitals }),
+      }).catch(() => {});
     }
   };
 
@@ -491,19 +477,9 @@ export default function SimuladorMonitorPage() {
             </span>
             <span
               className={`w-2.5 h-2.5 rounded-full ${
-                remoteConnected
-                  ? "bg-emerald-500 animate-pulse"
-                  : channelReady
-                  ? "bg-amber-400"
-                  : "bg-red-500"
+                remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
               }`}
-              title={
-                remoteConnected
-                  ? "Celular conectado"
-                  : channelReady
-                  ? "Listo para recibir celular"
-                  : "Conectando servidor..."
-              }
+              title={remoteConnected ? "Celular conectado" : "Listo para recibir celular"}
             />
           </div>
         </div>
@@ -656,7 +632,7 @@ export default function SimuladorMonitorPage() {
               return (
                 <button
                   key={key}
-                  onClick={() => updateLocalAndBroadcast(preset.vitals)}
+                  onClick={() => updateLocal(preset.vitals)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
                     preset.badgeColor
                   } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-900" : "opacity-85"}`}
