@@ -1,7 +1,7 @@
 export type RhythmType =
   | "normal"
-  | "tachycardia"
-  | "bradycardia"
+  | "sinus_tach"
+  | "sinus_brady"
   | "afib"
   | "vtach"
   | "vfib"
@@ -10,70 +10,82 @@ export type RhythmType =
 
 export interface VitalSigns {
   rhythm: RhythmType;
-  hr: number;      // Frecuencia Cardíaca (lpm)
-  spo2: number;    // Saturación O2 (%)
-  sys: number;     // Presión Sistólica (mmHg)
-  dia: number;     // Presión Diastólica (mmHg)
-  rr: number;      // Frecuencia Respiratoria (rpm)
-  etco2: number;   // Capnografía (mmHg)
+  hr: number;
+  spo2: number;
+  sys: number;
+  dia: number;
+  etco2: number;
+  rr: number;
+  temp: number;
 }
 
-export const RHYTHM_PRESETS: Record<
-  RhythmType,
-  { label: string; shortLabel: string; vitals: VitalSigns; badgeColor: string; isShockable?: boolean }
-> = {
+export interface RhythmPreset {
+  label: string;
+  shortLabel: string;
+  badgeColor: string;
+  isShockable: boolean;
+  vitals: VitalSigns;
+}
+
+export const RHYTHM_PRESETS: Record<RhythmType, RhythmPreset> = {
   normal: {
     label: "Ritmo Sinusal Normal",
     shortLabel: "Sinusal Normal",
-    vitals: { rhythm: "normal", hr: 76, spo2: 98, sys: 120, dia: 80, rr: 16, etco2: 38 },
     badgeColor: "bg-emerald-600 hover:bg-emerald-500",
+    isShockable: false,
+    vitals: { rhythm: "normal", hr: 75, spo2: 98, sys: 120, dia: 80, etco2: 38, rr: 14, temp: 36.8 },
   },
-  tachycardia: {
-    label: "Taquicardia Sinusal (Shock / Dolor)",
+  sinus_tach: {
+    label: "Taquicardia Sinusal",
     shortLabel: "Taquicardia",
-    vitals: { rhythm: "tachycardia", hr: 142, spo2: 92, sys: 84, dia: 50, rr: 28, etco2: 28 },
     badgeColor: "bg-amber-600 hover:bg-amber-500",
+    isShockable: false,
+    vitals: { rhythm: "sinus_tach", hr: 138, spo2: 94, sys: 105, dia: 68, etco2: 32, rr: 24, temp: 38.4 },
   },
-  bradycardia: {
-    label: "Bradicardia Extrema",
+  sinus_brady: {
+    label: "Bradicardia Sinusal",
     shortLabel: "Bradicardia",
-    vitals: { rhythm: "bradycardia", hr: 36, spo2: 88, sys: 76, dia: 44, rr: 10, etco2: 32 },
     badgeColor: "bg-orange-600 hover:bg-orange-500",
+    isShockable: false,
+    vitals: { rhythm: "sinus_brady", hr: 42, spo2: 92, sys: 88, dia: 54, etco2: 34, rr: 12, temp: 35.9 },
   },
   afib: {
-    label: "Fibrilación Auricular Rápida",
+    label: "Fibrilación Auricular",
     shortLabel: "Fib. Auricular",
-    vitals: { rhythm: "afib", hr: 134, spo2: 94, sys: 105, dia: 68, rr: 22, etco2: 35 },
     badgeColor: "bg-yellow-600 hover:bg-yellow-500",
+    isShockable: false,
+    vitals: { rhythm: "afib", hr: 146, spo2: 91, sys: 96, dia: 62, etco2: 33, rr: 22, temp: 37.1 },
   },
   vtach: {
-    label: "Taquicardia Ventricular (Sin Pulso)",
+    label: "TV sin Pulso",
     shortLabel: "TV sin pulso",
-    vitals: { rhythm: "vtach", hr: 185, spo2: 0, sys: 0, dia: 0, rr: 0, etco2: 12 },
     badgeColor: "bg-rose-600 hover:bg-rose-500",
     isShockable: true,
+    vitals: { rhythm: "vtach", hr: 185, spo2: 0, sys: 0, dia: 0, etco2: 12, rr: 0, temp: 36.5 },
   },
   vfib: {
-    label: "Fibrilación Ventricular (Paro)",
+    label: "Fibrilación Ventricular",
     shortLabel: "Fib. Ventricular",
-    vitals: { rhythm: "vfib", hr: 0, spo2: 0, sys: 0, dia: 0, rr: 0, etco2: 10 },
     badgeColor: "bg-red-600 hover:bg-red-500",
     isShockable: true,
+    vitals: { rhythm: "vfib", hr: 0, spo2: 0, sys: 0, dia: 0, etco2: 10, rr: 0, temp: 36.4 },
   },
   pea: {
-    label: "Actividad Eléctrica Sin Pulso (AESP)",
+    label: "Actividad Eléctrica sin Pulso",
     shortLabel: "AESP (Paro)",
-    vitals: { rhythm: "pea", hr: 44, spo2: 0, sys: 0, dia: 0, rr: 0, etco2: 11 },
-    badgeColor: "bg-purple-700 hover:bg-purple-600",
+    badgeColor: "bg-purple-600 hover:bg-purple-500",
+    isShockable: false,
+    vitals: { rhythm: "pea", hr: 52, spo2: 0, sys: 0, dia: 0, etco2: 11, rr: 0, temp: 35.4 },
   },
   asystole: {
-    label: "Asistolia (Línea Plana)",
+    label: "Asistolia",
     shortLabel: "Asistolia",
-    vitals: { rhythm: "asystole", hr: 0, spo2: 0, sys: 0, dia: 0, rr: 0, etco2: 0 },
     badgeColor: "bg-zinc-700 hover:bg-zinc-600",
+    isShockable: false,
+    vitals: { rhythm: "asystole", hr: 0, spo2: 0, sys: 0, dia: 0, etco2: 0, rr: 0, temp: 35.2 },
   },
 };
 
 export function isArrestRhythm(rhythm: RhythmType): boolean {
-  return rhythm === "vfib" || rhythm === "vtach" || rhythm === "pea" || rhythm === "asystole";
+  return rhythm === "vtach" || rhythm === "vfib" || rhythm === "pea" || rhythm === "asystole";
 }
