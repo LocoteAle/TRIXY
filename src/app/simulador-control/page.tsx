@@ -5,6 +5,23 @@ import { supabase } from "@/lib/supabase";
 import { RhythmType, VitalSigns, RHYTHM_PRESETS } from "@/lib/simulador";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
+function TrixyIcon({ className = "h-12 w-12" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="24 18 52 64"
+      className={className}
+      fill="currentColor"
+      aria-label="TRIXY Mentor"
+    >
+      <path d="M26.8 20.5 L41.5 33 H36.5 L30.8 28.2 V33 H26.8 Z" />
+      <path d="M73.2 20.5 L58.5 33 H63.5 L69.2 28.2 V33 H73.2 Z" />
+      <path d="M26.8 34.8 H73.2 V51 L65.2 43 H69.2 V38.6 H30.8 V43 H34.8 L26.8 51 Z" />
+      <path d="M42.6 44.5 L48.5 38.6 H50.8 V79.5 L42.6 71.5 Z" />
+      <path d="M52.8 44.5 H58.6 V65.5 L52.8 71.2 Z" />
+    </svg>
+  );
+}
+
 export default function SimuladorControlPage() {
   const [pinInput, setPinInput] = useState("");
   const [connectedPin, setConnectedPin] = useState<string | null>(null);
@@ -90,11 +107,7 @@ export default function SimuladorControlPage() {
       <div className="h-dvh bg-zinc-950 text-white flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-5">
           <div className="flex flex-col items-center text-center space-y-2.5">
-            <img
-              src="/icono-trixy.png"
-              alt="TRIXY Mentor"
-              className="h-14 w-14 object-contain"
-            />
+            <TrixyIcon className="h-14 w-14 text-white" />
             <span className="px-2.5 py-0.5 text-[11px] font-bold uppercase bg-emerald-500/20 text-emerald-400 rounded">
               TRIXY CLINICAL REMOTE
             </span>
@@ -133,11 +146,7 @@ export default function SimuladorControlPage() {
       <div className="space-y-1.5">
         <div className="flex items-center justify-between bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-xl">
           <div className="flex items-center gap-2">
-            <img
-              src="/icono-trixy.png"
-              alt="TRIXY"
-              className="h-6 w-6 object-contain shrink-0"
-            />
+            <TrixyIcon className="h-6 w-6 text-white shrink-0" />
             <span className="font-mono font-extrabold text-sm text-amber-400">
               PIN #{connectedPin}
             </span>
@@ -151,7 +160,7 @@ export default function SimuladorControlPage() {
           </button>
         </div>
 
-        {/* Barra de lectura rápida (espejo de números) */}
+        {/* Barra de lectura rápida */}
         <div className="grid grid-cols-4 gap-1.5 bg-black border border-zinc-800 rounded-xl px-2 py-1.5 text-center font-mono">
           <div>
             <span className="text-[9px] text-emerald-400 block font-bold">FC</span>
