@@ -69,7 +69,7 @@ export default function SimuladorMonitorPage() {
     };
   }, [roomCode]);
 
-  // Audio Hospitalario Auténtico (Tono SpO2 logarítmico + Alarmas IEC 60601-1-8)
+  // Audio Hospitalario Realista (Timbre Piezoeléctrico + Potencia Real de Sala)
   const playPulseBeep = (spo2Value: number) => {
     if (!audioEnabledRef.current || spo2Value <= 0) return;
     try {
@@ -80,26 +80,46 @@ export default function SimuladorMonitorPage() {
       const ctx = audioCtxRef.current;
       if (ctx.state === "suspended") ctx.resume();
 
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const now = ctx.currentTime;
 
-      // Curva de frecuencia real de monitores multiparámetro (660 Hz en 100%, baja drásticamente bajo 90%)
+      // Curva de frecuencia real de monitores multiparámetro (Mindray / Philips)
       const clampedSpo2 = Math.max(60, Math.min(100, spo2Value));
-      const freq = 260 * Math.pow(2, (clampedSpo2 - 60) / 29);
+      const freq = 320 * Math.pow(2, (clampedSpo2 - 60) / 26);
 
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      // Oscilador principal (cuerpo del sonido)
+      const oscMain = ctx.createOscillator();
+      // Segundo oscilador octava arriba muy sutil (brillo de bocina piezoeléctrica hospitalaria)
+      const oscHarmonic = ctx.createOscillator();
 
-      // Envolvente corta y limpia sin clics (55ms)
-      gain.gain.setValueAtTime(0.001, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.09, ctx.currentTime + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.055);
+      const mainGain = ctx.createGain();
+      const harmGain = ctx.createGain();
+      const masterGain = ctx.createGain();
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+      oscMain.type = "sine";
+      oscMain.frequency.setValueAtTime(freq, now);
 
-      osc.start();
-      osc.stop(ctx.currentTime + 0.06);
+      oscHarmonic.type = "triangle";
+      oscHarmonic.frequency.setValueAtTime(freq * 2, now);
+
+      // Potencia alta y clara (0.55 en lugar de 0.08)
+      masterGain.gain.setValueAtTime(0.001, now);
+      masterGain.gain.linearRampToValueAtTime(0.55, now + 0.006);
+      masterGain.gain.setValueAtTime(0.55, now + 0.045);
+      masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+      mainGain.gain.setValueAtTime(0.85, now);
+      harmGain.gain.setValueAtTime(0.18, now);
+
+      oscMain.connect(mainGain);
+      oscHarmonic.connect(harmGain);
+      mainGain.connect(masterGain);
+      harmGain.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      oscMain.start(now);
+      oscHarmonic.start(now);
+      oscMain.stop(now + 0.08);
+      oscHarmonic.stop(now + 0.08);
     } catch {
       // Ignorar si no hay interacción previa
     }
@@ -115,22 +135,42 @@ export default function SimuladorMonitorPage() {
       const ctx = audioCtxRef.current;
       if (ctx.state === "suspended") ctx.resume();
 
-      // Triple tono agudo característico de alarma de prioridad alta en UCI/Emergencias
-      const offsets = [0, 0.14, 0.28];
-      offsets.forEach((offset) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(960, ctx.currentTime + offset);
+      const now = ctx.currentTime;
 
-        gain.gain.setValueAtTime(0.001, ctx.currentTime + offset);
-        gain.gain.linearRampToValueAtTime(0.08, ctx.currentTime + offset + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + offset + 0.1);
+      // Alarma penetrante de prioridad alta tipo monitor Mindray/Edan (patrón 3+2 tonos agudos)
+      const pattern = [
+        { time: 0.0, freq: 1960, dur: 0.11 },
+        { time: 0.15, freq: 1960, dur: 0.11 },
+        { time: 0.30, freq: 1960, dur: 0.11 },
+        { time: 0.52, freq: 2350, dur: 0.11 },
+        { time: 0.67, freq: 1960, dur: 0.14 },
+      ];
+
+      pattern.forEach((tone) => {
+        const osc = ctx.createOscillator();
+        const subOsc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        // Onda cuadrada + diente de sierra filtrada = timbre buzzer clínico estruendoso
+        osc.type = "square";
+        osc.frequency.setValueAtTime(tone.freq, now + tone.time);
+
+        subOsc.type = "sawtooth";
+        subOsc.frequency.setValueAtTime(tone.freq / 2, now + tone.time);
+
+        gain.gain.setValueAtTime(0.001, now + tone.time);
+        gain.gain.linearRampToValueAtTime(0.45, now + tone.time + 0.008);
+        gain.gain.setValueAtTime(0.45, now + tone.time + tone.dur - 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + tone.time + tone.dur);
 
         osc.connect(gain);
+        subOsc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + offset);
-        osc.stop(ctx.currentTime + offset + 0.11);
+
+        osc.start(now + tone.time);
+        subOsc.start(now + tone.time);
+        osc.stop(now + tone.time + tone.dur + 0.01);
+        subOsc.stop(now + tone.time + tone.dur + 0.01);
       });
     } catch {
       // Ignorar
