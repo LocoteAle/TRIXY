@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { RhythmType, VitalSigns, RHYTHM_PRESETS } from "@/lib/simulador";
 
-type ActiveModal = null | "hr" | "spo2" | "bp" | "resp";
+type ActiveModal = null | "hr" | "spo2" | "bp" | "resp" | "temp";
 
 interface StudentDefibStatus {
   mode: "defib" | "cardioversion";
@@ -20,7 +20,6 @@ export default function SimuladorControlPage() {
   const [vitals, setVitals] = useState<VitalSigns>(RHYTHM_PRESETS.normal.vitals);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  // Configuración del docente: qué pasa cuando el estudiante dispara la descarga
   const [nextShockConverts, setNextShockConverts] = useState<boolean>(true);
   const [studentDefib, setStudentDefib] = useState<StudentDefibStatus>({
     mode: "defib",
@@ -30,7 +29,6 @@ export default function SimuladorControlPage() {
     charged: false,
   });
 
-  // Detectar ?pin=XXXX automáticamente al escanear QR
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -41,7 +39,6 @@ export default function SimuladorControlPage() {
     }
   }, []);
 
-  // Polling continuo para ver cuando el estudiante cambia ritmos, carga o descarga
   useEffect(() => {
     if (!connectedPin) return;
 
@@ -51,7 +48,12 @@ export default function SimuladorControlPage() {
         if (res.ok) {
           const data = await res.json();
           setOnline(true);
-          if (data.vitals) setVitals(data.vitals);
+          if (data.vitals) {
+            setVitals({
+              ...data.vitals,
+              temp: typeof data.vitals.temp === "number" ? data.vitals.temp : 36.8,
+            });
+          }
           if (data.defibState) setStudentDefib(data.defibState);
         }
       } catch {
@@ -115,7 +117,9 @@ export default function SimuladorControlPage() {
     min: number,
     max: number
   ) => {
-    const nextVal = Math.max(min, Math.min(max, vitals[key] + delta));
+    const raw = vitals[key] + delta;
+    const rounded = key === "temp" ? Math.round(raw * 10) / 10 : Math.round(raw);
+    const nextVal = Math.max(min, Math.min(max, rounded));
     sendToMonitor({ ...vitals, [key]: nextVal });
   };
 
@@ -239,12 +243,13 @@ export default function SimuladorControlPage() {
         </div>
       </div>
 
-      {/* 3. Tarjetas Interactivas de Parámetros (Tocar para abrir ventana modal) */}
+      {/* 3. Tarjetas Interactivas de Parámetros (incluye Temperatura) */}
       <div>
         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block mb-2">
           Toca un parámetro para ajustar:
         </span>
         <div className="grid grid-cols-2 gap-2.5">
+          {/* FC */}
           <button
             onClick={() => setActiveModal("hr")}
             className="bg-zinc-900 border border-zinc-800 active:border-emerald-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -260,6 +265,7 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
+          {/* SpO2 */}
           <button
             onClick={() => setActiveModal("spo2")}
             className="bg-zinc-900 border border-zinc-800 active:border-sky-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -276,6 +282,7 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
+          {/* PANI */}
           <button
             onClick={() => setActiveModal("bp")}
             className="bg-zinc-900 border border-zinc-800 active:border-rose-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -291,6 +298,7 @@ export default function SimuladorControlPage() {
             </div>
           </button>
 
+          {/* ETCO2 / FR */}
           <button
             onClick={() => setActiveModal("resp")}
             className="bg-zinc-900 border border-zinc-800 active:border-yellow-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
@@ -304,6 +312,25 @@ export default function SimuladorControlPage() {
             <div className="text-2xl font-mono font-extrabold text-yellow-400 mt-1">
               {vitals.etco2} <span className="text-sm text-amber-400">| {vitals.rr} rpm</span>
             </div>
+          </button>
+
+          {/* TEMPERATURA CORPORAL */}
+          <button
+            onClick={() => setActiveModal("temp")}
+            className="col-span-2 bg-zinc-900 border border-zinc-800 active:border-purple-500 rounded-2xl p-3.5 text-left transition flex items-center justify-between"
+          >
+            <div>
+              <span className="text-xs font-bold text-purple-400 block">
+                Temperatura Corporal (T1)
+              </span>
+              <span className="text-3xl font-mono font-extrabold text-purple-400">
+                {vitals.temp.toFixed(1)}{" "}
+                <span className="text-sm font-normal text-zinc-400">°C</span>
+              </span>
+            </div>
+            <span className="text-xs px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold">
+              Ajustar °C ⚙
+            </span>
           </button>
         </div>
       </div>
@@ -622,6 +649,65 @@ export default function SimuladorControlPage() {
                       </button>
                     </div>
                   </div>
+                </div>
+              </>
+            )}
+
+            {/* Modal: Temperatura Corporal (°C) */}
+            {activeModal === "temp" && (
+              <>
+                <div className="flex justify-between items-center">
+                  <h2 className="text-lg font-bold text-purple-400">Temperatura Corporal</h2>
+                  <button
+                    onClick={() => setActiveModal(null)}
+                    className="px-3 py-1 rounded-xl bg-zinc-800 text-xs font-bold"
+                  >
+                    Listo ✓
+                  </button>
+                </div>
+
+                <div className="text-center py-2 bg-black rounded-2xl border border-zinc-800">
+                  <span className="text-5xl font-mono font-black text-purple-400">
+                    {vitals.temp.toFixed(1)}
+                  </span>
+                  <span className="text-sm text-zinc-400 ml-2">°C</span>
+                </div>
+
+                <input
+                  type="range"
+                  min={32.0}
+                  max={42.0}
+                  step={0.1}
+                  value={vitals.temp}
+                  onChange={(e) => setExactValue("temp", Number(e.target.value))}
+                  className="w-full accent-purple-500 h-2 bg-zinc-800 rounded-lg"
+                />
+
+                <div className="grid grid-cols-4 gap-2">
+                  <button
+                    onClick={() => adjustValue("temp", -0.5, 32.0, 42.0)}
+                    className="py-3.5 bg-zinc-800 active:bg-zinc-700 rounded-xl font-bold text-sm"
+                  >
+                    -0.5°
+                  </button>
+                  <button
+                    onClick={() => adjustValue("temp", -0.1, 32.0, 42.0)}
+                    className="py-3.5 bg-purple-950 border border-purple-700 active:bg-purple-900 rounded-xl font-black text-base text-purple-300"
+                  >
+                    -0.1°
+                  </button>
+                  <button
+                    onClick={() => adjustValue("temp", 0.1, 32.0, 42.0)}
+                    className="py-3.5 bg-purple-950 border border-purple-700 active:bg-purple-900 rounded-xl font-black text-base text-purple-300"
+                  >
+                    +0.1°
+                  </button>
+                  <button
+                    onClick={() => adjustValue("temp", 0.5, 32.0, 42.0)}
+                    className="py-3.5 bg-zinc-800 active:bg-zinc-700 rounded-xl font-bold text-sm"
+                  >
+                    +0.5°
+                  </button>
                 </div>
               </>
             )}
