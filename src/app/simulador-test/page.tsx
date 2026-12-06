@@ -9,6 +9,28 @@ import {
   isArrestRhythm,
 } from "@/lib/simulador";
 
+function TrixyIcon({ className = "h-9 w-9" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="24 18 52 64"
+      className={className}
+      fill="currentColor"
+      aria-label="TRIXY Mentor"
+    >
+      {/* Ala superior izquierda */}
+      <path d="M26.8 20.5 L41.5 33 H36.5 L30.8 28.2 V33 H26.8 Z" />
+      {/* Ala superior derecha */}
+      <path d="M73.2 20.5 L58.5 33 H63.5 L69.2 28.2 V33 H73.2 Z" />
+      {/* Puente y alas inferiores */}
+      <path d="M26.8 34.8 H73.2 V51 L65.2 43 H69.2 V38.6 H30.8 V43 H34.8 L26.8 51 Z" />
+      {/* Pilar central izquierdo (T) */}
+      <path d="M42.6 44.5 L48.5 38.6 H50.8 V79.5 L42.6 71.5 Z" />
+      {/* Pilar central derecho */}
+      <path d="M52.8 44.5 H58.6 V65.5 L52.8 71.2 Z" />
+    </svg>
+  );
+}
+
 export default function SimuladorMonitorPage() {
   const [roomCode, setRoomCode] = useState<string>("");
   const [remoteConnected, setRemoteConnected] = useState(false);
@@ -449,7 +471,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior con tu Ícono PNG Real */}
+      {/* Barra Superior con el Ícono Exacto de TRIXY Mentor en Blanco Puro */}
       <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-zinc-800 pb-3">
         {/* Izquierda: PIN Remoto */}
         <div className="flex items-center justify-center md:justify-start gap-2">
@@ -467,13 +489,9 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Centro: Tu Ícono PNG Real + Dos Filas de Texto */}
+        {/* Centro: Ícono Vectorial Exacto en Blanco + Dos Filas de Texto */}
         <div className="flex items-center justify-center gap-3">
-          <img
-            src="/icono-trixy.png"
-            alt="TRIXY Mentor"
-            className="h-9 w-9 object-contain shrink-0"
-          />
+          <TrixyIcon className="h-9 w-9 text-white shrink-0" />
           <div className="leading-none text-left">
             <span className="text-lg font-black tracking-widest text-white block">
               TRIXY MENTOR
