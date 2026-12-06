@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { RhythmType, VitalSigns, RHYTHM_PRESETS } from "@/lib/simulador";
+import React, { useEffect, useRef, useState } from "react";
+import { RhythmType, VitalSigns, RHYTHM_PRESETS, isArrestRhythm } from "@/lib/simulador";
 
 type ActiveModal = null | "hr" | "spo2" | "bp" | "resp" | "temp";
 
@@ -29,6 +29,15 @@ export default function SimuladorControlPage() {
     charged: false,
   });
 
+  // Canvas del monitor espejo en vivo para el docente
+  const mirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const vitalsRef = useRef<VitalSigns>(vitals);
+
+  useEffect(() => {
+    vitalsRef.current = vitals;
+  }, [vitals]);
+
+  // Detectar ?pin=XXXX automáticamente al escanear QR
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -39,6 +48,7 @@ export default function SimuladorControlPage() {
     }
   }, []);
 
+  // Polling continuo de telemetría
   useEffect(() => {
     if (!connectedPin) return;
 
@@ -62,8 +72,116 @@ export default function SimuladorControlPage() {
     };
 
     pollRoom();
-    const interval = setInterval(pollRoom, 700);
+    const interval = setInterval(pollRoom, 650);
     return () => clearInterval(interval);
+  }, [connectedPin]);
+
+  // Animación en vivo de las curvas ECG, SpO2 y ETCO2 en la pantalla del docente (estilo Simpl)
+  useEffect(() => {
+    if (!connectedPin) return;
+    const canvas = mirrorCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let animId: number;
+    let x = 0;
+    let lastTime = performance.now();
+    let beatPhase = 0;
+    let respPhase = 0;
+    let afibJitter = 1;
+
+    let prevEcg = 30;
+    let prevSpo2 = 75;
+    let prevEtco2 = 115;
+
+    const renderMirror = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const v = vitalsRef.current;
+      const w = canvas.width;
+      const speed = 115;
+      const nextX = x + speed * dt;
+
+      if (v.hr > 0) {
+        const effHr = v.rhythm === "afib" ? v.hr * afibJitter : v.hr;
+        beatPhase += (effHr / 60) * dt;
+        if (beatPhase >= 1) {
+          beatPhase -= 1;
+          afibJitter = 0.75 + Math.random() * 0.55;
+        }
+      }
+
+      const effRr = v.rr > 0 ? v.rr : v.etco2 > 0 ? 10 : 0;
+      if (effRr > 0) {
+        respPhase = (respPhase + (effRr / 60) * dt) % 1;
+      }
+
+      // Calcular ECG
+      let ecgOffset = 0;
+      if (v.rhythm === "asystole") ecgOffset = Math.sin(now / 500) * 0.8;
+      else if (v.rhythm === "vfib")
+        ecgOffset = Math.sin(now / 45) * 9 + Math.cos(now / 30) * 7;
+      else if (v.rhythm === "vtach")
+        ecgOffset = beatPhase < 0.45 ? -Math.sin((beatPhase / 0.45) * Math.PI) * 20 : 8;
+      else {
+        if (beatPhase >= 0.28 && beatPhase < 0.33)
+          ecgOffset = -Math.sin(((beatPhase - 0.28) / 0.05) * Math.PI) * 22;
+        else if (beatPhase >= 0.45 && beatPhase < 0.6)
+          ecgOffset = -Math.sin(((beatPhase - 0.45) / 0.15) * Math.PI) * 6;
+      }
+
+      // Calcular SpO2
+      let spo2Offset = 0;
+      if (!isArrestRhythm(v.rhythm) && v.spo2 > 0) {
+        const sh = (beatPhase + 0.65) % 1;
+        if (sh < 0.3) spo2Offset = -Math.sin((sh / 0.3) * Math.PI) * 16;
+      }
+
+      // Calcular ETCO2
+      let etco2Offset = 0;
+      if (v.etco2 > 0 && respPhase >= 0.45) {
+        etco2Offset = -Math.min(20, (v.etco2 / 45) * 16);
+      }
+
+      const ecgY = 30 + ecgOffset;
+      const spo2Y = 75 + spo2Offset;
+      const etco2Y = 115 + etco2Offset;
+
+      ctx.clearRect(x, 0, 18, canvas.height);
+
+      if (nextX < w) {
+        ctx.lineWidth = 2;
+
+        ctx.strokeStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.moveTo(x, prevEcg);
+        ctx.lineTo(nextX, ecgY);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.moveTo(x, prevSpo2);
+        ctx.lineTo(nextX, spo2Y);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#facc15";
+        ctx.beginPath();
+        ctx.moveTo(x, prevEtco2);
+        ctx.lineTo(nextX, etco2Y);
+        ctx.stroke();
+      }
+
+      x = nextX >= w ? 0 : nextX;
+      prevEcg = ecgY;
+      prevSpo2 = spo2Y;
+      prevEtco2 = etco2Y;
+
+      animId = requestAnimationFrame(renderMirror);
+    };
+
+    animId = requestAnimationFrame(renderMirror);
+    return () => cancelAnimationFrame(animId);
   }, [connectedPin]);
 
   const sendToMonitor = async (
@@ -164,15 +282,15 @@ export default function SimuladorControlPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white px-4 py-4 pb-12 w-full max-w-lg mx-auto space-y-4 select-none">
-      {/* 1. Cabecera Limpia */}
-      <div className="flex items-center justify-between bg-zinc-900 border border-zinc-800 px-4 py-3 rounded-2xl">
+    <div className="min-h-screen bg-zinc-950 text-white px-3.5 py-3.5 pb-12 w-full max-w-lg mx-auto space-y-3.5 select-none">
+      {/* 1. Cabecera */}
+      <div className="flex items-center justify-between bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 rounded-2xl">
         <div className="flex items-center gap-2.5">
-          <span className="font-mono font-extrabold text-base text-amber-400">
+          <span className="font-mono font-extrabold text-sm text-amber-400">
             SALA #{connectedPin}
           </span>
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
               online ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-800 text-zinc-400"
             }`}
           >
@@ -187,14 +305,91 @@ export default function SimuladorControlPage() {
 
         <button
           onClick={() => setConnectedPin(null)}
-          className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-800 text-zinc-200 active:bg-zinc-700"
+          className="px-3 py-1 rounded-xl text-xs font-bold bg-zinc-800 text-zinc-200 active:bg-zinc-700"
         >
           Salir
         </button>
       </div>
 
-      {/* 2. Desenlace Programado del Desfibrilador + Telemetría del Estudiante */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 space-y-2.5">
+      {/* 2. MONITOR EN VIVO ESTILO SIMPL (Curvas a la izquierda + Números tocables a la derecha) */}
+      <div className="bg-black border-2 border-zinc-800 rounded-2xl p-2.5 grid grid-cols-12 gap-2 shadow-xl">
+        {/* Curvas en movimiento */}
+        <div className="col-span-7 flex flex-col justify-between relative">
+          <div className="text-[10px] font-mono text-emerald-400 font-bold uppercase truncate">
+            {RHYTHM_PRESETS[vitals.rhythm].label}
+          </div>
+          <canvas
+            ref={mirrorCanvasRef}
+            width={240}
+            height={130}
+            className="w-full h-32 rounded-lg bg-zinc-950/70"
+          />
+          <button
+            onClick={handleTriggerNibp}
+            className="mt-1.5 w-full py-1.5 rounded-lg bg-rose-950/90 border border-rose-800/70 text-rose-200 text-[11px] font-bold uppercase active:scale-[0.98]"
+          >
+            🩺 Inflar PANI
+          </button>
+        </div>
+
+        {/* Números Tocables (Abren ventana modal de ajuste) */}
+        <div className="col-span-5 flex flex-col justify-between gap-1.5 font-mono">
+          <button
+            onClick={() => setActiveModal("hr")}
+            className="bg-zinc-950 border border-zinc-800 active:border-emerald-500 rounded-xl px-2.5 py-1 text-left"
+          >
+            <span className="text-[9px] text-emerald-400 font-bold block">FC (lpm) ⚙</span>
+            <span className="text-2xl font-black text-emerald-400 leading-none">
+              {vitals.hr > 0 ? vitals.hr : "---"}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveModal("spo2")}
+            className="bg-zinc-950 border border-zinc-800 active:border-sky-500 rounded-xl px-2.5 py-1 text-left"
+          >
+            <span className="text-[9px] text-sky-400 font-bold block">SpO2 (%) ⚙</span>
+            <span className="text-2xl font-black text-sky-400 leading-none">
+              {vitals.spo2 > 0 ? vitals.spo2 : "---"}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveModal("bp")}
+            className="bg-zinc-950 border border-zinc-800 active:border-rose-500 rounded-xl px-2.5 py-1 text-left"
+          >
+            <span className="text-[9px] text-rose-400 font-bold block">PANI ⚙</span>
+            <span className="text-base font-black text-rose-400 leading-none">
+              {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
+            </span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              onClick={() => setActiveModal("resp")}
+              className="bg-zinc-950 border border-zinc-800 active:border-yellow-500 rounded-xl px-2 py-1 text-left"
+            >
+              <span className="text-[8px] text-yellow-400 font-bold block">CO2/FR</span>
+              <span className="text-xs font-black text-yellow-400">
+                {vitals.etco2}|{vitals.rr}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveModal("temp")}
+              className="bg-zinc-950 border border-zinc-800 active:border-purple-500 rounded-xl px-2 py-1 text-left"
+            >
+              <span className="text-[8px] text-purple-400 font-bold block">TEMP</span>
+              <span className="text-xs font-black text-purple-400">
+                {vitals.temp.toFixed(1)}°
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Desenlace Programado del Desfibrilador + Telemetría del Estudiante */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
             Respuesta a Descarga del Estudiante:
@@ -214,7 +409,7 @@ export default function SimuladorControlPage() {
             }`}
           >
             {studentDefib.charged
-              ? `⚡ Estudiante cargó ${studentDefib.energy}J (Listo para descargar)`
+              ? `⚡ Estudiante cargó ${studentDefib.energy}J (Listo)`
               : `⏳ Estudiante cargando ${studentDefib.energy}J...`}
           </div>
         )}
@@ -222,7 +417,7 @@ export default function SimuladorControlPage() {
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => handleToggleShockOutcome(true)}
-            className={`py-3 px-2.5 rounded-xl text-xs font-bold transition ${
+            className={`py-2.5 px-2 rounded-xl text-xs font-bold transition ${
               nextShockConverts
                 ? "bg-emerald-600 text-white ring-2 ring-white"
                 : "bg-zinc-800 text-zinc-400"
@@ -232,123 +427,23 @@ export default function SimuladorControlPage() {
           </button>
           <button
             onClick={() => handleToggleShockOutcome(false)}
-            className={`py-3 px-2.5 rounded-xl text-xs font-bold transition ${
+            className={`py-2.5 px-2 rounded-xl text-xs font-bold transition ${
               !nextShockConverts
                 ? "bg-red-600 text-white ring-2 ring-white"
                 : "bg-zinc-800 text-zinc-400"
             }`}
           >
-            ✕ Negativa (Arritmia Persiste)
+            ✕ Negativa (Persiste)
           </button>
         </div>
       </div>
-
-      {/* 3. Tarjetas Interactivas de Parámetros (incluye Temperatura) */}
-      <div>
-        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block mb-2">
-          Toca un parámetro para ajustar:
-        </span>
-        <div className="grid grid-cols-2 gap-2.5">
-          {/* FC */}
-          <button
-            onClick={() => setActiveModal("hr")}
-            className="bg-zinc-900 border border-zinc-800 active:border-emerald-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
-          >
-            <div className="flex justify-between items-center w-full">
-              <span className="text-xs font-bold text-emerald-400">FC (ECG)</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                Ajustar ⚙
-              </span>
-            </div>
-            <div className="text-3xl font-mono font-extrabold text-emerald-400 mt-1">
-              {vitals.hr} <span className="text-xs font-normal text-zinc-400">lpm</span>
-            </div>
-          </button>
-
-          {/* SpO2 */}
-          <button
-            onClick={() => setActiveModal("spo2")}
-            className="bg-zinc-900 border border-zinc-800 active:border-sky-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
-          >
-            <div className="flex justify-between items-center w-full">
-              <span className="text-xs font-bold text-sky-400">SpO2</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                Ajustar ⚙
-              </span>
-            </div>
-            <div className="text-3xl font-mono font-extrabold text-sky-400 mt-1">
-              {vitals.spo2}
-              <span className="text-base font-normal text-zinc-400">%</span>
-            </div>
-          </button>
-
-          {/* PANI */}
-          <button
-            onClick={() => setActiveModal("bp")}
-            className="bg-zinc-900 border border-zinc-800 active:border-rose-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
-          >
-            <div className="flex justify-between items-center w-full">
-              <span className="text-xs font-bold text-rose-400">PANI (PA)</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                Ajustar ⚙
-              </span>
-            </div>
-            <div className="text-2xl font-mono font-extrabold text-rose-400 mt-1">
-              {vitals.sys}/{vitals.dia}
-            </div>
-          </button>
-
-          {/* ETCO2 / FR */}
-          <button
-            onClick={() => setActiveModal("resp")}
-            className="bg-zinc-900 border border-zinc-800 active:border-yellow-500 rounded-2xl p-3.5 text-left transition flex flex-col justify-between"
-          >
-            <div className="flex justify-between items-center w-full">
-              <span className="text-xs font-bold text-yellow-400">ETCO2 | FR</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                Ajustar ⚙
-              </span>
-            </div>
-            <div className="text-2xl font-mono font-extrabold text-yellow-400 mt-1">
-              {vitals.etco2} <span className="text-sm text-amber-400">| {vitals.rr} rpm</span>
-            </div>
-          </button>
-
-          {/* TEMPERATURA CORPORAL */}
-          <button
-            onClick={() => setActiveModal("temp")}
-            className="col-span-2 bg-zinc-900 border border-zinc-800 active:border-purple-500 rounded-2xl p-3.5 text-left transition flex items-center justify-between"
-          >
-            <div>
-              <span className="text-xs font-bold text-purple-400 block">
-                Temperatura Corporal (T1)
-              </span>
-              <span className="text-3xl font-mono font-extrabold text-purple-400">
-                {vitals.temp.toFixed(1)}{" "}
-                <span className="text-sm font-normal text-zinc-400">°C</span>
-              </span>
-            </div>
-            <span className="text-xs px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold">
-              Ajustar °C ⚙
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Botón rápido de PANI */}
-      <button
-        onClick={handleTriggerNibp}
-        className="w-full py-3.5 px-3 rounded-2xl font-bold text-xs tracking-wide uppercase bg-rose-950/70 text-rose-200 border border-rose-800/70 active:scale-[0.98] transition"
-      >
-        🩺 Iniciar Ciclo de Inflado PANI
-      </button>
 
       {/* 4. Selector de Ritmos / Escenarios */}
       <div className="space-y-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
           Ritmos Cardíacos
         </span>
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2">
           {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
             const preset = RHYTHM_PRESETS[key];
             const active = vitals.rhythm === key;
@@ -356,7 +451,7 @@ export default function SimuladorControlPage() {
               <button
                 key={key}
                 onClick={() => handlePreset(key)}
-                className={`py-4 px-3.5 rounded-2xl text-left text-sm font-bold text-white transition active:scale-[0.98] ${
+                className={`py-3.5 px-3 rounded-2xl text-left text-sm font-bold text-white transition active:scale-[0.98] ${
                   preset.badgeColor
                 } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-950" : "opacity-85"}`}
               >
@@ -653,7 +748,6 @@ export default function SimuladorControlPage() {
               </>
             )}
 
-            {/* Modal: Temperatura Corporal (°C) */}
             {activeModal === "temp" && (
               <>
                 <div className="flex justify-between items-center">
