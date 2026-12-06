@@ -29,7 +29,7 @@ export default function SimuladorMonitorPage() {
   const [alarmMutedSeconds, setAlarmMutedSeconds] = useState<number>(0);
   const [shockFlash, setShockFlash] = useState<boolean>(false);
 
-  // Estado PANI (Inflado realista)
+  // Estado PANI (Inflado realista de ~13 segundos)
   const [nibpCuffPressure, setNibpCuffPressure] = useState<number | null>(null);
   const [nibpPhase, setNibpPhase] = useState<"idle" | "inflating" | "deflating">("idle");
 
@@ -107,38 +107,95 @@ export default function SimuladorMonitorPage() {
     }
   };
 
-  const playNibpPumpSound = (durationSec: number) => {
+  // Sonido REALISTA de bomba neumática PANI (ruido de aire filtrado + pulso suave de diafragma)
+  const playRealisticNibpInflate = (durationSec = 7.0) => {
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    const mainGain = ctx.createGain();
+    // 1. Generar buffer de ruido rosa suave (flujo de aire real sin zumbido eléctrico)
+    const bufferSize = Math.floor(ctx.sampleRate * durationSec);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.18;
+    }
 
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(58, now);
-    osc.frequency.linearRampToValueAtTime(76, now + durationSec);
+    const noiseSource = ctx.createBufferSource();
+    noiseSource.buffer = noiseBuffer;
 
-    lfo.type = "sine";
-    lfo.frequency.setValueAtTime(14, now);
-    lfoGain.gain.setValueAtTime(12, now);
+    // Filtro pasa-bajos grave (simula la carcasa cerrada del monitor multiparámetro)
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(145, now);
+    filter.frequency.linearRampToValueAtTime(215, now + durationSec);
+    filter.Q.setValueAtTime(1.4, now);
 
-    mainGain.gain.setValueAtTime(0.001, now);
-    mainGain.gain.linearRampToValueAtTime(0.16, now + 0.15);
-    mainGain.gain.setValueAtTime(0.16, now + durationSec - 0.15);
-    mainGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+    // Modulación suave del pistón de aire (~11 pulsos por segundo, sin frecuencias agudas)
+    const pumpLfo = ctx.createOscillator();
+    const pumpDepth = ctx.createGain();
+    pumpLfo.type = "sine";
+    pumpLfo.frequency.setValueAtTime(11.5, now);
+    pumpLfo.frequency.linearRampToValueAtTime(8.5, now + durationSec); // Se frena ligeramente al subir presión
+    pumpDepth.gain.setValueAtTime(0.08, now);
 
-    lfo.connect(lfoGain);
-    lfoGain.connect(osc.frequency);
-    osc.connect(mainGain);
-    mainGain.connect(ctx.destination);
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.001, now);
+    masterGain.gain.linearRampToValueAtTime(0.24, now + 0.35);
+    masterGain.gain.setValueAtTime(0.24, now + durationSec - 0.3);
+    masterGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
 
-    osc.start(now);
-    lfo.start(now);
-    osc.stop(now + durationSec + 0.02);
-    lfo.stop(now + durationSec + 0.02);
+    pumpLfo.connect(pumpDepth);
+    pumpDepth.connect(masterGain.gain);
+
+    noiseSource.connect(filter);
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    noiseSource.start(now);
+    pumpLfo.start(now);
+    noiseSource.stop(now + durationSec + 0.05);
+    pumpLfo.stop(now + durationSec + 0.05);
+  };
+
+  // Sonido de válvula de desinflado escalonado PANI ("psss... clic... psss...")
+  const playRealisticNibpDeflateStep = (finalRelease = false) => {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = finalRelease ? 0.85 : 0.22;
+
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.25;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = "bandpass";
+    bandpass.frequency.setValueAtTime(finalRelease ? 480 : 620, now);
+    bandpass.Q.setValueAtTime(0.9, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(finalRelease ? 0.14 : 0.07, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(bandpass);
+    bandpass.connect(gain);
+    gain.connect(ctx.destination);
+
+    noise.start(now);
+    noise.stop(now + dur + 0.02);
   };
 
   const playDefibChargeSound = (durationSec = 4.2) => {
@@ -216,35 +273,39 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.27);
   };
 
+  // Ciclo PANI realista de ~13 segundos (7s inflando + 6s desinflando escalonado)
   const startNibpMeasurement = () => {
     if (nibpPhase !== "idle") return;
-    const targetPeak = Math.max(155, (vitalsRef.current.sys || 120) + 42);
+    const targetPeak = Math.max(160, (vitalsRef.current.sys || 120) + 45);
     setNibpPhase("inflating");
-    setNibpCuffPressure(35);
-    playNibpPumpSound(2.6);
+    setNibpCuffPressure(25);
+    playRealisticNibpInflate(7.0);
 
-    let current = 35;
+    let current = 25;
     const inflateTimer = setInterval(() => {
-      current += 18;
+      current += 10;
       if (current >= targetPeak) {
         clearInterval(inflateTimer);
         setNibpCuffPressure(targetPeak);
         setNibpPhase("deflating");
+        playRealisticNibpDeflateStep(false);
 
         const deflateTimer = setInterval(() => {
-          current -= 22;
-          if (current <= 45) {
+          current -= 14;
+          if (current <= 42) {
             clearInterval(deflateTimer);
+            playRealisticNibpDeflateStep(true);
             setNibpCuffPressure(null);
             setNibpPhase("idle");
           } else {
+            playRealisticNibpDeflateStep(false);
             setNibpCuffPressure(current);
           }
-        }, 420);
+        }, 720);
       } else {
         setNibpCuffPressure(current);
       }
-    }, 320);
+    }, 520);
   };
 
   useEffect(() => {
@@ -776,7 +837,6 @@ export default function SimuladorMonitorPage() {
           <button
             onClick={() => setShowQrModal(true)}
             className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3 py-1.5 rounded-lg transition cursor-pointer"
-            title="Ver Código QR para conectar docente"
           >
             <span
               className={`w-2.5 h-2.5 rounded-full ${
@@ -802,7 +862,6 @@ export default function SimuladorMonitorPage() {
           )}
         </div>
 
-        {/* Botones Clínicos del Estudiante */}
         <div className="flex flex-wrap items-center gap-2">
           {(critical || warning) && audioEnabled && (
             <button
@@ -840,7 +899,7 @@ export default function SimuladorMonitorPage() {
             disabled={nibpPhase !== "idle"}
             className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-950/90 text-rose-200 border border-rose-800/70 hover:bg-rose-900/70 disabled:opacity-50 cursor-pointer"
           >
-            {nibpPhase === "idle" ? "🩺 Tomar PANI" : "Mid. PANI..."}
+            {nibpPhase === "idle" ? "🩺 Tomar PANI" : `Mid. PANI (${nibpCuffPressure})...`}
           </button>
 
           <button
@@ -865,7 +924,6 @@ export default function SimuladorMonitorPage() {
 
       {/* MONITOR MULTIPARÁMETRO A PANTALLA COMPLETA */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 my-2.5 flex-1 min-h-0">
-        {/* Columna Izquierda (75%): 3 Trazados Grandes */}
         <div className="lg:col-span-9 flex flex-col gap-2.5 min-h-0">
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
             <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-emerald-400">
@@ -915,9 +973,8 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Columna Derecha (25%): 5 Módulos Numéricos (FC, SpO2, PANI, ETCO2/FR, TEMP) */}
+        {/* Columna Derecha (25%): 5 Módulos Numéricos */}
         <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
-          {/* FC */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
               <span>FC (ECG)</span>
@@ -928,7 +985,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* SpO2 */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-sky-400 text-xs font-bold">
               <span>SpO2</span>
@@ -939,7 +995,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* PANI */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
               <span>PANI (NIBP)</span>
@@ -967,7 +1022,6 @@ export default function SimuladorMonitorPage() {
             )}
           </div>
 
-          {/* ETCO2 / FR */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
             <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
               <span>ETCO2 / RESP</span>
@@ -983,7 +1037,6 @@ export default function SimuladorMonitorPage() {
             </div>
           </div>
 
-          {/* TEMPERATURA CORPORAL */}
           <div
             className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-4 py-2.5 flex flex-col justify-between ${
               tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
@@ -1012,7 +1065,6 @@ export default function SimuladorMonitorPage() {
         </div>
       </div>
 
-      {/* Controles locales opcionales */}
       {showLocalControls && (
         <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 shrink-0">
           <div className="flex flex-wrap gap-2">
@@ -1035,7 +1087,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* ================= MODAL FLOTANTE DEL DESFIBRILADOR DEL ESTUDIANTE ================= */}
+      {/* MODAL FLOTANTE DEL DESFIBRILADOR DEL ESTUDIANTE */}
       {showDefibModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-xs z-40 flex items-center justify-center p-4">
           <div className="w-full max-w-2xl bg-zinc-900 border-2 border-amber-500/60 rounded-3xl p-6 space-y-5 shadow-2xl">
@@ -1173,7 +1225,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* ================= MODAL QR DE CONEXIÓN PARA EL DOCENTE ================= */}
+      {/* MODAL QR DE CONEXIÓN PARA EL DOCENTE */}
       {showQrModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-40 flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-3xl p-6 max-w-sm w-full text-center space-y-4">
