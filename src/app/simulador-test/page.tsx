@@ -27,8 +27,8 @@ export default function SimuladorMonitorPage() {
   const [showQrModal, setShowQrModal] = useState(false);
   const [showLocalControls, setShowLocalControls] = useState(false);
   const [alarmMutedSeconds, setAlarmMutedSeconds] = useState<number>(0);
-  const [shockFlash, setShockFlash] = useState<boolean>(false);
   const [etco2Unit, setEtco2Unit] = useState<"mmHg" | "kPa">("mmHg");
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Estado PANI
   const [nibpCuffPressure, setNibpCuffPressure] = useState<number | null>(null);
@@ -76,6 +76,51 @@ export default function SimuladorMonitorPage() {
     defibStateRef.current = defibState;
   }, [defibState]);
 
+  // Sincroniza el estado de pantalla completa (incluyendo cuando el usuario presiona Esc)
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+
+    try {
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+        if (root.requestFullscreen) {
+          await root.requestFullscreen();
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        }
+      } else {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      }
+    } catch {
+      // El navegador bloqueó la solicitud si no hubo interacción directa
+    }
+  };
+
   useEffect(() => {
     if (alarmMutedSeconds <= 0) return;
     const timer = setInterval(() => {
@@ -108,7 +153,6 @@ export default function SimuladorMonitorPage() {
     }
   };
 
-  // Respaldo discreto de aire filtrado si /pani.wav aún no carga
   const playFallbackAirPump = (durationSec: number) => {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -151,7 +195,6 @@ export default function SimuladorMonitorPage() {
     pulseLfo.stop(now + durationSec + 0.02);
   };
 
-  // Reproduce el archivo real /pani.wav desde la carpeta public
   const startNibpAudio = (durationSec: number) => {
     try {
       const audio = new Audio("/pani.wav");
@@ -227,10 +270,8 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.66);
   };
 
-  const triggerShockEffect = () => {
-    setShockFlash(true);
-    setTimeout(() => setShockFlash(false), 280);
-
+  // Solo sonido limpio de descarga (sin pantalla blanca)
+  const triggerShockAudio = () => {
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -250,7 +291,6 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.27);
   };
 
-  // Ciclo PANI de 11.5 segundos
   const startNibpMeasurement = () => {
     if (nibpMeasuring) return;
     if (!audioEnabledRef.current) {
@@ -387,7 +427,7 @@ export default function SimuladorMonitorPage() {
 
   const handleStudentDeliverShock = () => {
     if (!defibState.charged) return;
-    triggerShockEffect();
+    triggerShockAudio();
 
     const resultingVitals = nextShockConverts
       ? { ...RHYTHM_PRESETS.normal.vitals, temp: vitalsRef.current.temp }
@@ -796,14 +836,6 @@ export default function SimuladorMonitorPage() {
 
   return (
     <div className="min-h-screen h-screen bg-black text-white p-2.5 md:p-3.5 flex flex-col justify-between font-sans select-none overflow-hidden relative">
-      {shockFlash && (
-        <div className="fixed inset-0 bg-white/95 z-50 pointer-events-none flex items-center justify-center">
-          <span className="text-black font-black text-4xl tracking-widest uppercase">
-            ⚡ DESCARGA {defibState.energy}J APLICADA
-          </span>
-        </div>
-      )}
-
       {/* Barra Superior */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0">
         <div className="flex items-center gap-3">
@@ -857,6 +889,14 @@ export default function SimuladorMonitorPage() {
           </button>
 
           <button
+            onClick={toggleFullscreen}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-zinc-900 text-zinc-200 hover:bg-zinc-800 border border-zinc-700 cursor-pointer"
+            title="Pantalla Completa (Esc para salir)"
+          >
+            {isFullscreen ? "↙ Salir Full" : "⛶ Pantalla Completa"}
+          </button>
+
+          <button
             onClick={toggleAudio}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
               audioEnabled
@@ -869,9 +909,9 @@ export default function SimuladorMonitorPage() {
         </div>
       </div>
 
-      {/* CUERPO PRINCIPAL 100% EN ESPAÑOL */}
+      {/* CUERPO PRINCIPAL: Desfibrilador (2 cols) + Curvas (6 cols) + Números Grandes (4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 my-2 flex-1 min-h-0">
-        {/* Columna Izquierda (2 cols): Panel Desfibrilador en Español */}
+        {/* Columna Izquierda (2 cols): Panel Desfibrilador */}
         <div className="lg:col-span-2 bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 flex flex-col justify-between gap-2">
           <div className="bg-emerald-600 rounded-2xl p-2.5 text-center space-y-2 shadow-md">
             <span className="text-[11px] font-bold text-white block">Energía (J)</span>
@@ -955,8 +995,8 @@ export default function SimuladorMonitorPage() {
           </button>
         </div>
 
-        {/* Columna Central (7 cols): Trazados */}
-        <div className="lg:col-span-7 flex flex-col gap-2 min-h-0">
+        {/* Columna Central (6 cols): Trazados */}
+        <div className="lg:col-span-6 flex flex-col gap-2 min-h-0">
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
             <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-emerald-400">
               <span className="font-black">ECG II</span>
@@ -1007,145 +1047,7 @@ export default function SimuladorMonitorPage() {
           </div>
         </div>
 
-        {/* Columna Derecha (3 cols): 5 Módulos Numéricos en Español */}
-        <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
-              <span>FC (ECG)</span>
-              <span>lpm</span>
-            </div>
-            <div className="text-4xl md:text-5xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
-              {vitals.hr > 0 ? vitals.hr : "---"}
-            </div>
-          </div>
-
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
-              <span>SpO2</span>
-              <span>%</span>
-            </div>
-            <div className="text-4xl md:text-5xl font-mono font-black text-yellow-400 tracking-tighter leading-none my-auto">
-              {vitals.spo2 > 0 ? vitals.spo2 : "---"}
-            </div>
-          </div>
-
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-rose-500 text-xs font-bold">
-              <span>PANI</span>
-              <span>mmHg</span>
-            </div>
-            <div className="my-auto">
-              <div className="text-2xl md:text-3xl font-mono font-black text-rose-500 tracking-tight leading-none">
-                {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
-              </div>
-              <div className="text-[11px] font-mono text-rose-400/80 mt-0.5">
-                PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-white text-xs font-bold">
-              <span>etCO2</span>
-              <button
-                onClick={() => setEtco2Unit(etco2Unit === "mmHg" ? "kPa" : "mmHg")}
-                className="px-2 py-0.5 rounded bg-zinc-200 text-black text-[10px] font-mono font-black cursor-pointer"
-                title="Cambiar unidad mmHg / kPa"
-              >
-                {etco2Unit}
-              </button>
-            </div>
-            <div className="flex items-baseline justify-between my-auto">
-              <span className="text-3xl md:text-4xl font-mono font-black text-white leading-none">
-                {displayedEtco2}
-              </span>
-              <span className="text-sm md:text-base font-mono font-bold text-zinc-400">
-                FR {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
-              </span>
-            </div>
-          </div>
-
-          <div
-            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-3.5 py-2 flex flex-col justify-between ${
-              tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
-            }`}
-          >
-            <div className="flex justify-between items-center text-purple-400 text-xs font-bold">
-              <span>TEMP (T1)</span>
-              <span>°C</span>
-            </div>
-            <div className="flex items-baseline justify-between my-auto">
-              <span className="text-3xl md:text-4xl font-mono font-black text-purple-400 leading-none">
-                {vitals.temp.toFixed(1)}
-              </span>
-              {vitals.temp > 38.0 && (
-                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
-                  FIEBRE
-                </span>
-              )}
-              {vitals.temp < 35.5 && (
-                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-sky-600 text-white">
-                  HIPOTERMIA
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {showLocalControls && (
-        <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2 shrink-0">
-          <div className="flex flex-wrap gap-2">
-            {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
-              const preset = RHYTHM_PRESETS[key];
-              const active = vitals.rhythm === key;
-              return (
-                <button
-                  key={key}
-                  onClick={() => updateLocal(preset.vitals)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
-                    preset.badgeColor
-                  } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-950" : "opacity-85"}`}
-                >
-                  {preset.shortLabel}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL QR DE CONEXIÓN PARA EL DOCENTE */}
-      {showQrModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-40 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-3xl p-6 max-w-sm w-full text-center space-y-4">
-            <h3 className="text-lg font-bold text-white">Enlazar Control Docente</h3>
-            <p className="text-xs text-zinc-400">
-              Escanea este código QR con la cámara del celular o ingresa el PIN manualmente
-            </p>
-            {controlUrl && (
-              <div className="bg-white p-3 rounded-2xl inline-block mx-auto">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=0&data=${encodeURIComponent(
-                    controlUrl
-                  )}`}
-                  alt="QR Control Docente"
-                  className="w-44 h-44"
-                />
-              </div>
-            )}
-            <div className="text-2xl font-mono font-black text-amber-400 tracking-widest">
-              PIN: {roomCode}
-            </div>
-            <button
-              onClick={() => setShowQrModal(false)}
-              className="w-full py-3 rounded-xl bg-emerald-600 font-bold text-sm text-white cursor-pointer"
-            >
-              Cerrar
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+        {/* Columna Derecha (4 cols): 5 Módulos Numéricos Grandes */}
+        <div className="lg:col-span-4 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
+          {/* FC */}
+          <div className="bg-zinc-950 border border
