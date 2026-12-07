@@ -684,4 +684,468 @@ export default function SimuladorMonitorPage() {
         if (beatPhase >= 0.3 && !beepTriggeredInBeat) {
           beepTriggeredInBeat = true;
           if (!isArrestRhythm(current.rhythm)) {
-            playPulseBeep(current
+            playPulseBeep(current.spo2);
+          }
+
+          if (
+            defibStateRef.current.syncMode &&
+            current.rhythm !== "vfib" &&
+            current.rhythm !== "asystole" &&
+            nextX < width - 10
+          ) {
+            ecgCtx.fillStyle = "#facc15";
+            ecgCtx.beginPath();
+            ecgCtx.moveTo(nextX, 22);
+            ecgCtx.lineTo(nextX - 5, 11);
+            ecgCtx.lineTo(nextX + 5, 11);
+            ecgCtx.closePath();
+            ecgCtx.fill();
+          }
+        }
+      }
+
+      if (isArrestRhythm(current.rhythm)) {
+        warningAlarmTimer = 0;
+        criticalAlarmTimer += dt;
+        if (criticalAlarmTimer >= 1.55) {
+          criticalAlarmTimer = 0;
+          playCriticalAlarm();
+        }
+      } else if (hasWarningCondition(current)) {
+        criticalAlarmTimer = 0;
+        warningAlarmTimer += dt;
+        if (warningAlarmTimer >= 3.2) {
+          warningAlarmTimer = 0;
+          playWarningAlarm();
+        }
+      } else {
+        criticalAlarmTimer = 0;
+        warningAlarmTimer = 0;
+      }
+
+      const effectiveRr = current.rr > 0 ? current.rr : current.etco2 > 0 ? 10 : 0;
+      if (effectiveRr > 0) {
+        respPhase = (respPhase + (effectiveRr / 60) * dt) % 1;
+      }
+
+      const ecgCenterY = ecgCanvas.height / 2 + 20;
+      const spo2CenterY = spo2Canvas.height / 2 + 20;
+      const etco2BaseY = etco2Canvas.height - 16;
+
+      const ecgY = ecgCenterY + getEcgSample(beatPhase, current.rhythm, now / 1000);
+      const spo2Y = spo2CenterY + getSpo2Sample(beatPhase, current.rhythm, current.spo2);
+      const etco2Y = etco2BaseY + getEtco2Sample(respPhase, current.etco2);
+
+      const clearWidth = 24;
+      ecgCtx.clearRect(x, 0, clearWidth, ecgCanvas.height);
+      spo2Ctx.clearRect(x, 0, clearWidth, spo2Canvas.height);
+      etco2Ctx.clearRect(x, 0, clearWidth, etco2Canvas.height);
+
+      if (nextX < width) {
+        ecgCtx.strokeStyle = "#22c55e";
+        ecgCtx.lineWidth = 2.8;
+        ecgCtx.beginPath();
+        ecgCtx.moveTo(x, prevEcgY);
+        ecgCtx.lineTo(nextX, ecgY);
+        ecgCtx.stroke();
+
+        spo2Ctx.strokeStyle = "#facc15";
+        spo2Ctx.lineWidth = 2.8;
+        spo2Ctx.beginPath();
+        spo2Ctx.moveTo(x, prevSpo2Y);
+        spo2Ctx.lineTo(nextX, spo2Y);
+        spo2Ctx.stroke();
+
+        etco2Ctx.strokeStyle = "#ffffff";
+        etco2Ctx.lineWidth = 2.8;
+        etco2Ctx.beginPath();
+        etco2Ctx.moveTo(x, prevEtco2Y);
+        etco2Ctx.lineTo(nextX, etco2Y);
+        etco2Ctx.stroke();
+      }
+
+      x = nextX >= width ? 0 : nextX;
+      prevEcgY = ecgY;
+      prevSpo2Y = spo2Y;
+      prevEtco2Y = etco2Y;
+
+      animationFrameId = requestAnimationFrame(render);
+    };
+
+    animationFrameId = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(animationFrameId);
+  }, []);
+
+  const toggleAudio = () => {
+    const next = !audioEnabled;
+    setAudioEnabled(next);
+    if (next) getAudioContext();
+    else stopNibpAudio();
+  };
+
+  const critical = isArrestRhythm(vitals.rhythm);
+  const warning = hasWarningCondition(vitals);
+  const tempAlert = vitals.temp > 38.0 || vitals.temp < 35.5;
+
+  const displayedEtco2 =
+    vitals.etco2 <= 0
+      ? "--"
+      : etco2Unit === "mmHg"
+      ? vitals.etco2.toString()
+      : (vitals.etco2 * 0.1333).toFixed(1);
+
+  return (
+    <div className="min-h-screen h-screen bg-black text-white p-2.5 md:p-3.5 flex flex-col justify-between font-sans select-none overflow-hidden relative">
+      {shockFlash && (
+        <div className="fixed inset-0 bg-white/95 z-50 pointer-events-none flex items-center justify-center">
+          <span className="text-black font-black text-4xl tracking-widest uppercase">
+            ⚡ DESCARGA {defibState.energy}J APLICADA
+          </span>
+        </div>
+      )}
+
+      {/* Barra Superior */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setShowQrModal(true)}
+            className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3 py-1.5 rounded-lg transition cursor-pointer"
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                remoteConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
+              }`}
+            />
+            <span className="text-xs font-bold text-zinc-300">SALA</span>
+            <span className="text-sm font-mono font-black text-amber-400 tracking-wider">
+              {roomCode || "----"}
+            </span>
+            <span className="text-[11px] text-zinc-400 underline ml-1">QR</span>
+          </button>
+
+          {critical && (
+            <span className="px-3 py-1 bg-red-600 text-white text-xs font-black uppercase tracking-wider rounded-lg animate-pulse">
+              ⚠ PARO CARDIORRESPIRATORIO
+            </span>
+          )}
+          {!critical && warning && (
+            <span className="px-3 py-1 bg-amber-500 text-black text-xs font-black uppercase tracking-wider rounded-lg animate-pulse">
+              ⚠ ALERTA CLÍNICA
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(critical || warning) && audioEnabled && (
+            <button
+              onClick={() => setAlarmMutedSeconds(alarmMutedSeconds > 0 ? 0 : 120)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                alarmMutedSeconds > 0
+                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                  : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+              }`}
+            >
+              {alarmMutedSeconds > 0 ? `🔕 ${alarmMutedSeconds}s` : "🔕 Silenciar 2m"}
+            </button>
+          )}
+
+          <button
+            onClick={() => setShowLocalControls(!showLocalControls)}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800 cursor-pointer"
+          >
+            {showLocalControls ? "Ocultar Ritmos" : "Ritmos"}
+          </button>
+
+          <button
+            onClick={toggleAudio}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              audioEnabled
+                ? "bg-emerald-600 text-white"
+                : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+            }`}
+          >
+            {audioEnabled ? "🔊 Sonido ON" : "🔇 Activar Sonido"}
+          </button>
+        </div>
+      </div>
+
+      {/* CUERPO PRINCIPAL 100% EN ESPAÑOL */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 my-2 flex-1 min-h-0">
+        {/* Columna Izquierda (2 cols): Panel Desfibrilador en Español */}
+        <div className="lg:col-span-2 bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 flex flex-col justify-between gap-2">
+          <div className="bg-emerald-600 rounded-2xl p-2.5 text-center space-y-2 shadow-md">
+            <span className="text-[11px] font-bold text-white block">Energía (J)</span>
+            <div className="bg-zinc-950 text-white font-mono font-black text-xl py-2 rounded-xl">
+              {defibState.energy}J
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => stepEnergy(1)}
+                className="bg-white text-black font-black text-base py-1.5 rounded-full active:scale-95 cursor-pointer"
+                title="Subir Energía"
+              >
+                ▲
+              </button>
+              <button
+                onClick={() => stepEnergy(-1)}
+                className="bg-white text-black font-black text-base py-1.5 rounded-full active:scale-95 cursor-pointer"
+                title="Bajar Energía"
+              >
+                ▼
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 my-auto">
+            <button
+              onClick={handleStudentCharge}
+              disabled={defibState.charging || defibState.charged || defibState.energy <= 0}
+              className={`w-full py-3 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.charging
+                  ? "bg-amber-500 text-black animate-pulse"
+                  : defibState.charged
+                  ? "bg-amber-600 text-white"
+                  : "bg-orange-400 hover:bg-orange-300 text-white disabled:opacity-40"
+              }`}
+            >
+              {defibState.charging ? `CARGANDO ${chargeProgress}%` : "CARGAR"}
+            </button>
+
+            <button
+              onClick={handleStudentDeliverShock}
+              disabled={!defibState.charged}
+              className={`w-full py-3 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.charged
+                  ? "bg-red-600 hover:bg-red-500 text-white animate-bounce shadow-lg shadow-red-900"
+                  : "bg-rose-950/60 text-rose-400/50 cursor-not-allowed"
+              }`}
+            >
+              ⚡ DESCARGA
+            </button>
+
+            {defibState.charged && (
+              <button
+                onClick={handleStudentDisarm}
+                className="w-full py-1.5 rounded-full bg-zinc-800 text-[10px] font-bold text-zinc-300 uppercase cursor-pointer"
+              >
+                Anular Carga
+              </button>
+            )}
+
+            <button
+              onClick={handleToggleSync}
+              className={`w-full py-2.5 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.syncMode
+                  ? "bg-sky-500 text-black ring-2 ring-white"
+                  : "bg-sky-900/60 text-sky-300 border border-sky-700/50"
+              }`}
+            >
+              SINC {defibState.syncMode ? "ON" : "OFF"}
+            </button>
+          </div>
+
+          <button
+            onClick={startNibpMeasurement}
+            disabled={nibpMeasuring}
+            className="w-full py-3 px-2 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-center transition cursor-pointer disabled:opacity-60"
+          >
+            <span className="text-xs font-black text-rose-300 block">
+              {nibpMeasuring ? "Mid. PANI..." : "🩺 Tomar PANI"}
+            </span>
+          </button>
+        </div>
+
+        {/* Columna Central (7 cols): Trazados */}
+        <div className="lg:col-span-7 flex flex-col gap-2 min-h-0">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-emerald-400">
+              <span className="font-black">ECG II</span>
+              <span>[{RHYTHM_PRESETS[vitals.rhythm].label}]</span>
+              {defibState.syncMode && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-black font-black text-[10px]">
+                  ▼ SINC
+                </span>
+              )}
+            </div>
+            <canvas ref={ecgCanvasRef} width={850} height={155} className="w-full h-full max-h-40" />
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-yellow-400">
+              <span className="font-black">ONDA DE PULSO (SpO2)</span>
+            </div>
+            <canvas ref={spo2CanvasRef} width={850} height={145} className="w-full h-full max-h-36" />
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-zinc-200">
+              <span className="font-black">CAPNOGRAFÍA (etCO2)</span>
+              <span className="text-zinc-400">({etco2Unit})</span>
+            </div>
+            <canvas
+              ref={etco2CanvasRef}
+              width={850}
+              height={145}
+              className="w-full h-full max-h-36"
+            />
+            <div className="absolute bottom-2 left-4 font-mono font-black text-xl md:text-2xl text-rose-500 tracking-tight">
+              {nibpMeasuring ? (
+                <span>
+                  -- / -- <span className="text-rose-400 ml-2">{nibpCuffPressure}</span>
+                </span>
+              ) : vitals.sys > 0 ? (
+                <span>
+                  {vitals.sys}/{vitals.dia}{" "}
+                  <span className="text-base text-rose-400">
+                    ({Math.round((vitals.sys + 2 * vitals.dia) / 3)})
+                  </span>
+                </span>
+              ) : (
+                <span>-- / --</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Columna Derecha (3 cols): 5 Módulos Numéricos en Español */}
+        <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
+              <span>FC (ECG)</span>
+              <span>lpm</span>
+            </div>
+            <div className="text-4xl md:text-5xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
+              {vitals.hr > 0 ? vitals.hr : "---"}
+            </div>
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
+              <span>SpO2</span>
+              <span>%</span>
+            </div>
+            <div className="text-4xl md:text-5xl font-mono font-black text-yellow-400 tracking-tighter leading-none my-auto">
+              {vitals.spo2 > 0 ? vitals.spo2 : "---"}
+            </div>
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-rose-500 text-xs font-bold">
+              <span>PANI</span>
+              <span>mmHg</span>
+            </div>
+            <div className="my-auto">
+              <div className="text-2xl md:text-3xl font-mono font-black text-rose-500 tracking-tight leading-none">
+                {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
+              </div>
+              <div className="text-[11px] font-mono text-rose-400/80 mt-0.5">
+                PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-white text-xs font-bold">
+              <span>etCO2</span>
+              <button
+                onClick={() => setEtco2Unit(etco2Unit === "mmHg" ? "kPa" : "mmHg")}
+                className="px-2 py-0.5 rounded bg-zinc-200 text-black text-[10px] font-mono font-black cursor-pointer"
+                title="Cambiar unidad mmHg / kPa"
+              >
+                {etco2Unit}
+              </button>
+            </div>
+            <div className="flex items-baseline justify-between my-auto">
+              <span className="text-3xl md:text-4xl font-mono font-black text-white leading-none">
+                {displayedEtco2}
+              </span>
+              <span className="text-sm md:text-base font-mono font-bold text-zinc-400">
+                FR {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
+              </span>
+            </div>
+          </div>
+
+          <div
+            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-3.5 py-2 flex flex-col justify-between ${
+              tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
+            }`}
+          >
+            <div className="flex justify-between items-center text-purple-400 text-xs font-bold">
+              <span>TEMP (T1)</span>
+              <span>°C</span>
+            </div>
+            <div className="flex items-baseline justify-between my-auto">
+              <span className="text-3xl md:text-4xl font-mono font-black text-purple-400 leading-none">
+                {vitals.temp.toFixed(1)}
+              </span>
+              {vitals.temp > 38.0 && (
+                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
+                  FIEBRE
+                </span>
+              )}
+              {vitals.temp < 35.5 && (
+                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-sky-600 text-white">
+                  HIPOTERMIA
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {showLocalControls && (
+        <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2 shrink-0">
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
+              const preset = RHYTHM_PRESETS[key];
+              const active = vitals.rhythm === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => updateLocal(preset.vitals)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
+                    preset.badgeColor
+                  } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-950" : "opacity-85"}`}
+                >
+                  {preset.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL QR DE CONEXIÓN PARA EL DOCENTE */}
+      {showQrModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-40 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-3xl p-6 max-w-sm w-full text-center space-y-4">
+            <h3 className="text-lg font-bold text-white">Enlazar Control Docente</h3>
+            <p className="text-xs text-zinc-400">
+              Escanea este código QR con la cámara del celular o ingresa el PIN manualmente
+            </p>
+            {controlUrl && (
+              <div className="bg-white p-3 rounded-2xl inline-block mx-auto">
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=0&data=${encodeURIComponent(
+                    controlUrl
+                  )}`}
+                  alt="QR Control Docente"
+                  className="w-44 h-44"
+                />
+              </div>
+            )}
+            <div className="text-2xl font-mono font-black text-amber-400 tracking-widest">
+              PIN: {roomCode}
+            </div>
+            <button
+              onClick={() => setShowQrModal(false)}
+              className="w-full py-3 rounded-xl bg-emerald-600 font-bold text-sm text-white cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
