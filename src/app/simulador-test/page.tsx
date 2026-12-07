@@ -1050,4 +1050,147 @@ export default function SimuladorMonitorPage() {
         {/* Columna Derecha (4 cols): 5 Módulos Numéricos Grandes */}
         <div className="lg:col-span-4 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
           {/* FC */}
-          <div className="bg-zinc-950 border border
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
+              <span>FC (ECG)</span>
+              <span>lpm</span>
+            </div>
+            <div className="text-6xl xl:text-7xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
+              {vitals.hr > 0 ? vitals.hr : "---"}
+            </div>
+          </div>
+
+          {/* SpO2 */}
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
+              <span>SpO2</span>
+              <span>%</span>
+            </div>
+            <div className="text-6xl xl:text-7xl font-mono font-black text-yellow-400 tracking-tighter leading-none my-auto">
+              {vitals.spo2 > 0 ? vitals.spo2 : "---"}
+            </div>
+          </div>
+
+          {/* PANI */}
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-rose-500 text-xs font-bold">
+              <span>PANI</span>
+              <span>mmHg</span>
+            </div>
+            <div className="flex items-baseline justify-between my-auto gap-2">
+              <div className="text-4xl xl:text-5xl font-mono font-black text-rose-500 tracking-tighter leading-none">
+                {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
+              </div>
+              <div className="text-sm xl:text-base font-mono font-bold text-rose-400/90">
+                ({vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"})
+              </div>
+            </div>
+          </div>
+
+          {/* etCO2 */}
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-white text-xs font-bold">
+              <span>etCO2</span>
+              <button
+                onClick={() => setEtco2Unit(etco2Unit === "mmHg" ? "kPa" : "mmHg")}
+                className="px-2 py-0.5 rounded bg-zinc-200 text-black text-[10px] font-mono font-black cursor-pointer"
+                title="Cambiar unidad mmHg / kPa"
+              >
+                {etco2Unit}
+              </button>
+            </div>
+            <div className="flex items-baseline justify-between my-auto">
+              <span className="text-5xl xl:text-6xl font-mono font-black text-white tracking-tighter leading-none">
+                {displayedEtco2}
+              </span>
+              <span className="text-base xl:text-lg font-mono font-bold text-zinc-400">
+                FR {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
+              </span>
+            </div>
+          </div>
+
+          {/* TEMP */}
+          <div
+            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-4 py-2 flex flex-col justify-between ${
+              tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
+            }`}
+          >
+            <div className="flex justify-between items-center text-purple-400 text-xs font-bold">
+              <span>TEMP (T1)</span>
+              <span>°C</span>
+            </div>
+            <div className="flex items-baseline justify-between my-auto">
+              <span className="text-5xl xl:text-6xl font-mono font-black text-purple-400 tracking-tighter leading-none">
+                {vitals.temp.toFixed(1)}
+              </span>
+              {vitals.temp > 38.0 && (
+                <span className="text-xs font-mono font-black uppercase px-2.5 py-1 rounded bg-purple-600 text-white">
+                  FIEBRE
+                </span>
+              )}
+              {vitals.temp < 35.5 && (
+                <span className="text-xs font-mono font-black uppercase px-2.5 py-1 rounded bg-sky-600 text-white">
+                  HIPOTERMIA
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {showLocalControls && (
+        <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2 shrink-0">
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
+              const preset = RHYTHM_PRESETS[key];
+              const active = vitals.rhythm === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => updateLocal(preset.vitals)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition cursor-pointer ${
+                    preset.badgeColor
+                  } ${active ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-950" : "opacity-85"}`}
+                >
+                  {preset.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL QR DE CONEXIÓN PARA EL DOCENTE */}
+      {showQrModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-40 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-3xl p-6 max-w-sm w-full text-center space-y-4">
+            <h3 className="text-lg font-bold text-white">Enlazar Control Docente</h3>
+            <p className="text-xs text-zinc-400">
+              Escanea este código QR con la cámara del celular o ingresa el PIN manualmente
+            </p>
+            {controlUrl && (
+              <div className="bg-white p-3 rounded-2xl inline-block mx-auto">
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=0&data=${encodeURIComponent(
+                    controlUrl
+                  )}`}
+                  alt="QR Control Docente"
+                  className="w-44 h-44"
+                />
+              </div>
+            )}
+            <div className="text-2xl font-mono font-black text-amber-400 tracking-widest">
+              PIN: {roomCode}
+            </div>
+            <button
+              onClick={() => setShowQrModal(false)}
+              className="w-full py-3 rounded-xl bg-emerald-600 font-bold text-sm text-white cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
