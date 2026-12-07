@@ -16,7 +16,7 @@ interface DefibState {
   charged: boolean;
 }
 
-const DEFIB_ENERGIES = [50, 70, 100, 120, 150, 200, 300, 360];
+const DEFIB_ENERGIES = [0, 50, 70, 100, 120, 150, 200, 300, 360];
 
 export default function SimuladorMonitorPage() {
   const [roomCode, setRoomCode] = useState<string>("");
@@ -28,13 +28,13 @@ export default function SimuladorMonitorPage() {
   const [showLocalControls, setShowLocalControls] = useState(false);
   const [alarmMutedSeconds, setAlarmMutedSeconds] = useState<number>(0);
   const [shockFlash, setShockFlash] = useState<boolean>(false);
+  const [etco2Unit, setEtco2Unit] = useState<"mmHg" | "kPa">("mmHg");
 
-  // Estado PANI (Inflado realista de ~13 segundos)
+  // Estado PANI (Mismo comportamiento del video: sube mmHg en vivo durante ~12s y luego libera)
   const [nibpCuffPressure, setNibpCuffPressure] = useState<number | null>(null);
-  const [nibpPhase, setNibpPhase] = useState<"idle" | "inflating" | "deflating">("idle");
+  const [nibpMeasuring, setNibpMeasuring] = useState<boolean>(false);
 
-  // Modal Desfibrilador del Estudiante
-  const [showDefibModal, setShowDefibModal] = useState<boolean>(false);
+  // Estado Desfibrilador lateral
   const [chargeProgress, setChargeProgress] = useState<number>(0);
   const [nextShockConverts, setNextShockConverts] = useState<boolean>(true);
   const [defibState, setDefibState] = useState<DefibState>({
@@ -107,95 +107,91 @@ export default function SimuladorMonitorPage() {
     }
   };
 
-  // Sonido REALISTA de bomba neumática PANI (ruido de aire filtrado + pulso suave de diafragma)
-  const playRealisticNibpInflate = (durationSec = 7.0) => {
+  // SONIDO IDÉNTICO AL VIDEO DE SIMPL:
+  // Motor neumático de diafragma (112 Hz -> 148 Hz con vibración mecánica de 26 Hz) durante 11.5s + liberación de válvula final
+  const playSimplNibpSound = (durationSec = 11.5) => {
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Generar buffer de ruido rosa suave (flujo de aire real sin zumbido eléctrico)
-    const bufferSize = Math.floor(ctx.sampleRate * durationSec);
-    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = noiseBuffer.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0;
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99765 * b0 + white * 0.099046;
-      b1 = 0.963 * b1 + white * 0.2965164;
-      b2 = 0.57 * b2 + white * 1.0526913;
-      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.18;
-    }
+    // Oscilador fundamental del motor de diafragma (sube de tono conforme aumenta la presión del manguito)
+    const motorFund = ctx.createOscillator();
+    motorFund.type = "triangle";
+    motorFund.frequency.setValueAtTime(108, now);
+    motorFund.frequency.linearRampToValueAtTime(146, now + durationSec);
 
-    const noiseSource = ctx.createBufferSource();
-    noiseSource.buffer = noiseBuffer;
+    // Segundo armónico suave del cuerpo plástico del monitor
+    const motorHarm = ctx.createOscillator();
+    motorHarm.type = "sine";
+    motorHarm.frequency.setValueAtTime(216, now);
+    motorHarm.frequency.linearRampToValueAtTime(292, now + durationSec);
 
-    // Filtro pasa-bajos grave (simula la carcasa cerrada del monitor multiparámetro)
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(145, now);
-    filter.frequency.linearRampToValueAtTime(215, now + durationSec);
-    filter.Q.setValueAtTime(1.4, now);
+    // Vibración rápida de membrana del compresor (~27 Hz)
+    const vibLfo = ctx.createOscillator();
+    const vibGain = ctx.createGain();
+    vibLfo.type = "sine";
+    vibLfo.frequency.setValueAtTime(27, now);
+    vibGain.gain.setValueAtTime(7, now);
 
-    // Modulación suave del pistón de aire (~11 pulsos por segundo, sin frecuencias agudas)
-    const pumpLfo = ctx.createOscillator();
-    const pumpDepth = ctx.createGain();
-    pumpLfo.type = "sine";
-    pumpLfo.frequency.setValueAtTime(11.5, now);
-    pumpLfo.frequency.linearRampToValueAtTime(8.5, now + durationSec); // Se frena ligeramente al subir presión
-    pumpDepth.gain.setValueAtTime(0.08, now);
+    vibLfo.connect(vibGain);
+    vibGain.connect(motorFund.frequency);
+    vibGain.connect(motorHarm.frequency);
+
+    // Filtro pasa-bajos cálido para redondear el timbre
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.setValueAtTime(340, now);
+    lowpass.frequency.linearRampToValueAtTime(440, now + durationSec);
+
+    const harmGain = ctx.createGain();
+    harmGain.gain.setValueAtTime(0.35, now);
 
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0.001, now);
-    masterGain.gain.linearRampToValueAtTime(0.24, now + 0.35);
-    masterGain.gain.setValueAtTime(0.24, now + durationSec - 0.3);
+    masterGain.gain.linearRampToValueAtTime(0.24, now + 0.18);
+    masterGain.gain.setValueAtTime(0.24, now + durationSec - 0.15);
     masterGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
 
-    pumpLfo.connect(pumpDepth);
-    pumpDepth.connect(masterGain.gain);
-
-    noiseSource.connect(filter);
-    filter.connect(masterGain);
+    motorFund.connect(lowpass);
+    motorHarm.connect(harmGain);
+    harmGain.connect(lowpass);
+    lowpass.connect(masterGain);
     masterGain.connect(ctx.destination);
 
-    noiseSource.start(now);
-    pumpLfo.start(now);
-    noiseSource.stop(now + durationSec + 0.05);
-    pumpLfo.stop(now + durationSec + 0.05);
-  };
+    motorFund.start(now);
+    motorHarm.start(now);
+    vibLfo.start(now);
 
-  // Sonido de válvula de desinflado escalonado PANI ("psss... clic... psss...")
-  const playRealisticNibpDeflateStep = (finalRelease = false) => {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = finalRelease ? 0.85 : 0.22;
+    motorFund.stop(now + durationSec + 0.03);
+    motorHarm.stop(now + durationSec + 0.03);
+    vibLfo.stop(now + durationSec + 0.03);
 
-    const bufferSize = Math.floor(ctx.sampleRate * dur);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * 0.25;
+    // Siseo corto de válvula liberando aire al finalizar ("psshh") + tono de lectura lista
+    const releaseStart = now + durationSec;
+    const releaseDur = 0.45;
+    const bufLen = Math.floor(ctx.sampleRate * releaseDur);
+    const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      ch[i] = (Math.random() * 2 - 1) * 0.22;
     }
+    const airSource = ctx.createBufferSource();
+    airSource.buffer = buf;
 
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = "bandpass";
+    airFilter.frequency.setValueAtTime(680, releaseStart);
 
-    const bandpass = ctx.createBiquadFilter();
-    bandpass.type = "bandpass";
-    bandpass.frequency.setValueAtTime(finalRelease ? 480 : 620, now);
-    bandpass.Q.setValueAtTime(0.9, now);
+    const airGain = ctx.createGain();
+    airGain.gain.setValueAtTime(0.001, releaseStart);
+    airGain.gain.linearRampToValueAtTime(0.16, releaseStart + 0.04);
+    airGain.gain.exponentialRampToValueAtTime(0.001, releaseStart + releaseDur);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(finalRelease ? 0.14 : 0.07, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    noise.connect(bandpass);
-    bandpass.connect(gain);
-    gain.connect(ctx.destination);
-
-    noise.start(now);
-    noise.stop(now + dur + 0.02);
+    airSource.connect(airFilter);
+    airFilter.connect(airGain);
+    airGain.connect(ctx.destination);
+    airSource.start(releaseStart);
+    airSource.stop(releaseStart + releaseDur + 0.02);
   };
 
   const playDefibChargeSound = (durationSec = 4.2) => {
@@ -273,39 +269,38 @@ export default function SimuladorMonitorPage() {
     osc.stop(now + 0.27);
   };
 
-  // Ciclo PANI realista de ~13 segundos (7s inflando + 6s desinflando escalonado)
+  // Ciclo PANI de 12 segundos idéntico al video: sube de 13 hasta ~177 mmHg y luego libera
   const startNibpMeasurement = () => {
-    if (nibpPhase !== "idle") return;
-    const targetPeak = Math.max(160, (vitalsRef.current.sys || 120) + 45);
-    setNibpPhase("inflating");
-    setNibpCuffPressure(25);
-    playRealisticNibpInflate(7.0);
+    if (nibpMeasuring) return;
+    if (!audioEnabledRef.current) {
+      setAudioEnabled(true);
+      audioEnabledRef.current = true;
+    }
 
-    let current = 25;
-    const inflateTimer = setInterval(() => {
-      current += 10;
-      if (current >= targetPeak) {
-        clearInterval(inflateTimer);
+    const targetPeak = Math.max(175, (vitalsRef.current.sys || 120) + 55);
+    const totalDurationMs = 11500;
+    const stepMs = 750;
+    const totalSteps = Math.floor(totalDurationMs / stepMs);
+    const increment = (targetPeak - 13) / totalSteps;
+
+    setNibpMeasuring(true);
+    setNibpCuffPressure(13);
+    playSimplNibpSound(totalDurationMs / 1000);
+
+    let step = 0;
+    const timer = setInterval(() => {
+      step += 1;
+      if (step >= totalSteps) {
+        clearInterval(timer);
         setNibpCuffPressure(targetPeak);
-        setNibpPhase("deflating");
-        playRealisticNibpDeflateStep(false);
-
-        const deflateTimer = setInterval(() => {
-          current -= 14;
-          if (current <= 42) {
-            clearInterval(deflateTimer);
-            playRealisticNibpDeflateStep(true);
-            setNibpCuffPressure(null);
-            setNibpPhase("idle");
-          } else {
-            playRealisticNibpDeflateStep(false);
-            setNibpCuffPressure(current);
-          }
-        }, 720);
+        setTimeout(() => {
+          setNibpCuffPressure(null);
+          setNibpMeasuring(false);
+        }, 450);
       } else {
-        setNibpCuffPressure(current);
+        setNibpCuffPressure(Math.round(13 + increment * step));
       }
-    }, 520);
+    }, stepMs);
   };
 
   useEffect(() => {
@@ -331,14 +326,14 @@ export default function SimuladorMonitorPage() {
     }).catch(() => {});
   };
 
-  const handleSelectDefibMode = (mode: "defib" | "cardioversion") => {
+  const stepEnergy = (dir: 1 | -1) => {
     if (chargeTimerRef.current) clearInterval(chargeTimerRef.current);
     setChargeProgress(0);
+    const idx = DEFIB_ENERGIES.indexOf(defibState.energy);
+    const nextIdx = Math.max(0, Math.min(DEFIB_ENERGIES.length - 1, (idx === -1 ? 6 : idx) + dir));
     const next: DefibState = {
       ...defibState,
-      mode,
-      syncMode: mode === "cardioversion",
-      energy: mode === "cardioversion" ? 100 : 200,
+      energy: DEFIB_ENERGIES[nextIdx],
       charging: false,
       charged: false,
     };
@@ -347,29 +342,18 @@ export default function SimuladorMonitorPage() {
   };
 
   const handleToggleSync = () => {
+    const nextSync = !defibState.syncMode;
     const next: DefibState = {
       ...defibState,
-      syncMode: !defibState.syncMode,
-    };
-    setDefibState(next);
-    syncDefibToServer(next);
-  };
-
-  const handleSelectEnergy = (energy: number) => {
-    if (chargeTimerRef.current) clearInterval(chargeTimerRef.current);
-    setChargeProgress(0);
-    const next: DefibState = {
-      ...defibState,
-      energy,
-      charging: false,
-      charged: false,
+      mode: nextSync ? "cardioversion" : "defib",
+      syncMode: nextSync,
     };
     setDefibState(next);
     syncDefibToServer(next);
   };
 
   const handleStudentCharge = () => {
-    if (defibState.charging || defibState.charged) return;
+    if (defibState.charging || defibState.charged || defibState.energy <= 0) return;
     if (!audioEnabled) {
       setAudioEnabled(true);
       audioEnabledRef.current = true;
@@ -436,7 +420,6 @@ export default function SimuladorMonitorPage() {
 
     setChargeProgress(0);
     setDefibState(resetDefib);
-    setShowDefibModal(false);
     setVitals(resultingVitals);
     syncDefibToServer(resetDefib, resultingVitals, true);
   };
@@ -784,14 +767,14 @@ export default function SimuladorMonitorPage() {
         ecgCtx.lineTo(nextX, ecgY);
         ecgCtx.stroke();
 
-        spo2Ctx.strokeStyle = "#38bdf8";
+        spo2Ctx.strokeStyle = "#facc15";
         spo2Ctx.lineWidth = 2.8;
         spo2Ctx.beginPath();
         spo2Ctx.moveTo(x, prevSpo2Y);
         spo2Ctx.lineTo(nextX, spo2Y);
         spo2Ctx.stroke();
 
-        etco2Ctx.strokeStyle = "#facc15";
+        etco2Ctx.strokeStyle = "#ffffff";
         etco2Ctx.lineWidth = 2.8;
         etco2Ctx.beginPath();
         etco2Ctx.moveTo(x, prevEtco2Y);
@@ -821,8 +804,15 @@ export default function SimuladorMonitorPage() {
   const warning = hasWarningCondition(vitals);
   const tempAlert = vitals.temp > 38.0 || vitals.temp < 35.5;
 
+  const displayedEtco2 =
+    vitals.etco2 <= 0
+      ? "--"
+      : etco2Unit === "mmHg"
+      ? vitals.etco2.toString()
+      : (vitals.etco2 * 0.1333).toFixed(1);
+
   return (
-    <div className="min-h-screen h-screen bg-black text-white p-3 md:p-4 flex flex-col justify-between font-sans select-none overflow-hidden relative">
+    <div className="min-h-screen h-screen bg-black text-white p-2.5 md:p-3.5 flex flex-col justify-between font-sans select-none overflow-hidden relative">
       {shockFlash && (
         <div className="fixed inset-0 bg-white/95 z-50 pointer-events-none flex items-center justify-center">
           <span className="text-black font-black text-4xl tracking-widest uppercase">
@@ -831,7 +821,7 @@ export default function SimuladorMonitorPage() {
         </div>
       )}
 
-      {/* Barra Superior Compacta */}
+      {/* Barra Superior */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0">
         <div className="flex items-center gap-3">
           <button
@@ -877,32 +867,6 @@ export default function SimuladorMonitorPage() {
           )}
 
           <button
-            onClick={() => setShowDefibModal(true)}
-            className={`px-4 py-1.5 rounded-lg text-xs font-black uppercase tracking-wide transition cursor-pointer ${
-              defibState.charged
-                ? "bg-red-600 text-white animate-bounce"
-                : defibState.charging
-                ? "bg-amber-500 text-black animate-pulse"
-                : "bg-zinc-800 text-amber-300 border border-amber-500/50 hover:bg-zinc-700"
-            }`}
-          >
-            ⚡{" "}
-            {defibState.charged
-              ? `DESFIBRILADOR LISTO (${defibState.energy}J)`
-              : defibState.charging
-              ? `CARGANDO ${chargeProgress}%...`
-              : "Desfibrilador"}
-          </button>
-
-          <button
-            onClick={startNibpMeasurement}
-            disabled={nibpPhase !== "idle"}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-950/90 text-rose-200 border border-rose-800/70 hover:bg-rose-900/70 disabled:opacity-50 cursor-pointer"
-          >
-            {nibpPhase === "idle" ? "🩺 Tomar PANI" : `Mid. PANI (${nibpCuffPressure})...`}
-          </button>
-
-          <button
             onClick={() => setShowLocalControls(!showLocalControls)}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800 cursor-pointer"
           >
@@ -922,123 +886,209 @@ export default function SimuladorMonitorPage() {
         </div>
       </div>
 
-      {/* MONITOR MULTIPARÁMETRO A PANTALLA COMPLETA */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 my-2.5 flex-1 min-h-0">
-        <div className="lg:col-span-9 flex flex-col gap-2.5 min-h-0">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
-            <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-emerald-400">
+      {/* CUERPO PRINCIPAL ESTILO SIMPL: Panel Desfibrilador Izquierda + Curvas Centro + Números Derecha */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 my-2 flex-1 min-h-0">
+        {/* Columna Izquierda (2 cols): Panel Desfibrilador directo estilo Simpl */}
+        <div className="lg:col-span-2 bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 flex flex-col justify-between gap-2">
+          {/* Selector Energía verde estilo Simpl */}
+          <div className="bg-emerald-600 rounded-2xl p-2.5 text-center space-y-2 shadow-md">
+            <span className="text-[11px] font-bold text-white block">Energía (J)</span>
+            <div className="bg-zinc-950 text-white font-mono font-black text-xl py-2 rounded-xl">
+              {defibState.energy}J
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => stepEnergy(1)}
+                className="bg-white text-black font-black text-base py-1.5 rounded-full active:scale-95 cursor-pointer"
+                title="Subir Joules"
+              >
+                ▲
+              </button>
+              <button
+                onClick={() => stepEnergy(-1)}
+                className="bg-white text-black font-black text-base py-1.5 rounded-full active:scale-95 cursor-pointer"
+                title="Bajar Joules"
+              >
+                ▼
+              </button>
+            </div>
+          </div>
+
+          {/* Botones CHARGE / SHOCK / SYNC */}
+          <div className="flex flex-col gap-2 my-auto">
+            <button
+              onClick={handleStudentCharge}
+              disabled={defibState.charging || defibState.charged || defibState.energy <= 0}
+              className={`w-full py-3 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.charging
+                  ? "bg-amber-500 text-black animate-pulse"
+                  : defibState.charged
+                  ? "bg-amber-600 text-white"
+                  : "bg-orange-400 hover:bg-orange-300 text-white disabled:opacity-40"
+              }`}
+            >
+              {defibState.charging ? `${chargeProgress}%` : "CHARGE"}
+            </button>
+
+            <button
+              onClick={handleStudentDeliverShock}
+              disabled={!defibState.charged}
+              className={`w-full py-3 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.charged
+                  ? "bg-red-600 hover:bg-red-500 text-white animate-bounce shadow-lg shadow-red-900"
+                  : "bg-rose-950/60 text-rose-400/50 cursor-not-allowed"
+              }`}
+            >
+              ⚡ SHOCK
+            </button>
+
+            {defibState.charged && (
+              <button
+                onClick={handleStudentDisarm}
+                className="w-full py-1.5 rounded-full bg-zinc-800 text-[10px] font-bold text-zinc-300 uppercase cursor-pointer"
+              >
+                Anular
+              </button>
+            )}
+
+            <button
+              onClick={handleToggleSync}
+              className={`w-full py-2.5 rounded-full font-black text-xs uppercase tracking-wider transition cursor-pointer ${
+                defibState.syncMode
+                  ? "bg-sky-500 text-black ring-2 ring-white"
+                  : "bg-sky-900/60 text-sky-300 border border-sky-700/50"
+              }`}
+            >
+              SYNC {defibState.syncMode ? "ON" : "OFF"}
+            </button>
+          </div>
+
+          {/* Botón Tomar PANI estilo Simpl */}
+          <button
+            onClick={startNibpMeasurement}
+            disabled={nibpMeasuring}
+            className="w-full py-3 px-2 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-center transition cursor-pointer disabled:opacity-60"
+          >
+            <span className="text-xs font-black text-rose-300 block">
+              {nibpMeasuring ? "Mid. PANI..." : "🩺 Start NIBP"}
+            </span>
+          </button>
+        </div>
+
+        {/* Columna Central (7 cols): Trazados + Barra PANI inferior estilo Simpl */}
+        <div className="lg:col-span-7 flex flex-col gap-2 min-h-0">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-emerald-400">
               <span className="font-black">ECG II</span>
-              <span>25 mm/s</span>
-              <span className="uppercase text-emerald-300/90 font-semibold">
-                [{RHYTHM_PRESETS[vitals.rhythm].label}]
-              </span>
+              <span>[{RHYTHM_PRESETS[vitals.rhythm].label}]</span>
               {defibState.syncMode && (
-                <span className="px-2 py-0.5 rounded bg-amber-500 text-black font-black text-xs">
-                  ▼ SYNC ON
+                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-black font-black text-[10px]">
+                  ▼ SYNC
                 </span>
               )}
             </div>
-            <canvas
-              ref={ecgCanvasRef}
-              width={900}
-              height={165}
-              className="w-full h-full max-h-44"
-            />
+            <canvas ref={ecgCanvasRef} width={850} height={155} className="w-full h-full max-h-40" />
           </div>
 
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
-            <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-sky-400">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-yellow-400">
               <span className="font-black">PLETH (SpO2)</span>
-              <span>ONDA DE PULSO</span>
             </div>
-            <canvas
-              ref={spo2CanvasRef}
-              width={900}
-              height={150}
-              className="w-full h-full max-h-40"
-            />
+            <canvas ref={spo2CanvasRef} width={850} height={145} className="w-full h-full max-h-36" />
           </div>
 
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
-            <div className="absolute top-2.5 left-4 flex items-center gap-3 text-xs md:text-sm font-mono text-yellow-400">
-              <span className="font-black">CAPNOGRAFÍA (ETCO2)</span>
-              <span>mmHg</span>
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 relative overflow-hidden flex-1 flex flex-col justify-center min-h-0">
+            <div className="absolute top-2 left-3.5 flex items-center gap-2.5 text-xs font-mono text-zinc-200">
+              <span className="font-black">etCO2</span>
+              <span className="text-zinc-400">({etco2Unit})</span>
             </div>
             <canvas
               ref={etco2CanvasRef}
-              width={900}
+              width={850}
               height={145}
-              className="w-full h-full max-h-40"
+              className="w-full h-full max-h-36"
             />
+            {/* Indicador PANI inferior izquierdo igual que en el video de Simpl (-- / --  58 -> 120/80 (91)) */}
+            <div className="absolute bottom-2 left-4 font-mono font-black text-xl md:text-2xl text-rose-500 tracking-tight">
+              {nibpMeasuring ? (
+                <span>
+                  -- / -- <span className="text-rose-400 ml-2">{nibpCuffPressure}</span>
+                </span>
+              ) : vitals.sys > 0 ? (
+                <span>
+                  {vitals.sys}/{vitals.dia}{" "}
+                  <span className="text-base text-rose-400">
+                    ({Math.round((vitals.sys + 2 * vitals.dia) / 3)})
+                  </span>
+                </span>
+              ) : (
+                <span>-- / --</span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Columna Derecha (25%): 5 Módulos Numéricos */}
+        {/* Columna Derecha (3 cols): 5 Módulos Numéricos */}
         <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2 min-h-0">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
             <div className="flex justify-between items-center text-emerald-400 text-xs font-bold">
-              <span>FC (ECG)</span>
+              <span>HR</span>
               <span>lpm</span>
             </div>
-            <div className="text-4xl md:text-5xl xl:text-6xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
+            <div className="text-4xl md:text-5xl font-mono font-black text-emerald-400 tracking-tighter leading-none my-auto">
               {vitals.hr > 0 ? vitals.hr : "---"}
             </div>
           </div>
 
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-sky-400 text-xs font-bold">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
               <span>SpO2</span>
               <span>%</span>
             </div>
-            <div className="text-4xl md:text-5xl xl:text-6xl font-mono font-black text-sky-400 tracking-tighter leading-none my-auto">
+            <div className="text-4xl md:text-5xl font-mono font-black text-yellow-400 tracking-tighter leading-none my-auto">
               {vitals.spo2 > 0 ? vitals.spo2 : "---"}
             </div>
           </div>
 
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-rose-400 text-xs font-bold">
-              <span>PANI (NIBP)</span>
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-rose-500 text-xs font-bold">
+              <span>NIBP / ABP</span>
               <span>mmHg</span>
             </div>
-
-            {nibpPhase !== "idle" ? (
-              <div className="my-auto">
-                <div className="text-[11px] font-mono uppercase text-amber-400 animate-pulse font-bold">
-                  {nibpPhase === "inflating" ? "INFLANDO..." : "DESINFLANDO..."}
-                </div>
-                <div className="text-3xl md:text-4xl font-mono font-black text-amber-300">
-                  {nibpCuffPressure}
-                </div>
+            <div className="my-auto">
+              <div className="text-2xl md:text-3xl font-mono font-black text-rose-500 tracking-tight leading-none">
+                {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
               </div>
-            ) : (
-              <div className="my-auto">
-                <div className="text-2xl md:text-3xl xl:text-4xl font-mono font-black text-rose-400 tracking-tight leading-none">
-                  {vitals.sys > 0 ? `${vitals.sys}/${vitals.dia}` : "---/---"}
-                </div>
-                <div className="text-[11px] font-mono text-rose-400/80 mt-1">
-                  PAM: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
-                </div>
+              <div className="text-[11px] font-mono text-rose-400/80 mt-0.5">
+                MAP: {vitals.sys > 0 ? Math.round((vitals.sys + 2 * vitals.dia) / 3) : "--"}
               </div>
-            )}
+            </div>
           </div>
 
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 flex flex-col justify-between">
-            <div className="flex justify-between items-center text-yellow-400 text-xs font-bold">
-              <span>ETCO2 / RESP</span>
-              <span>mmHg | rpm</span>
+          {/* Módulo etCO2 con selector tocable kPa / mmHg como en el video */}
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3.5 py-2 flex flex-col justify-between">
+            <div className="flex justify-between items-center text-white text-xs font-bold">
+              <span>etCO2</span>
+              <button
+                onClick={() => setEtco2Unit(etco2Unit === "mmHg" ? "kPa" : "mmHg")}
+                className="px-2 py-0.5 rounded bg-zinc-200 text-black text-[10px] font-mono font-black cursor-pointer"
+                title="Cambiar unidad mmHg / kPa"
+              >
+                {etco2Unit}
+              </button>
             </div>
             <div className="flex items-baseline justify-between my-auto">
-              <span className="text-3xl md:text-4xl xl:text-5xl font-mono font-black text-yellow-400 leading-none">
-                {vitals.etco2 > 0 ? vitals.etco2 : "--"}
+              <span className="text-3xl md:text-4xl font-mono font-black text-white leading-none">
+                {displayedEtco2}
               </span>
-              <span className="text-xl md:text-2xl font-mono font-bold text-amber-400">
-                {vitals.rr > 0 ? `${vitals.rr} rpm` : "--"}
+              <span className="text-sm md:text-base font-mono font-bold text-zinc-400">
+                RR {vitals.rr > 0 ? vitals.rr : "--"}
               </span>
             </div>
           </div>
 
           <div
-            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-4 py-2.5 flex flex-col justify-between ${
+            className={`col-span-2 lg:col-span-1 bg-zinc-950 border rounded-2xl px-3.5 py-2 flex flex-col justify-between ${
               tempAlert ? "border-purple-500 animate-pulse" : "border-zinc-800"
             }`}
           >
@@ -1047,16 +1097,16 @@ export default function SimuladorMonitorPage() {
               <span>°C</span>
             </div>
             <div className="flex items-baseline justify-between my-auto">
-              <span className="text-3xl md:text-4xl xl:text-5xl font-mono font-black text-purple-400 leading-none">
+              <span className="text-3xl md:text-4xl font-mono font-black text-purple-400 leading-none">
                 {vitals.temp.toFixed(1)}
               </span>
               {vitals.temp > 38.0 && (
-                <span className="text-xs font-mono font-black uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
+                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
                   FIEBRE
                 </span>
               )}
               {vitals.temp < 35.5 && (
-                <span className="text-xs font-mono font-black uppercase px-2 py-0.5 rounded bg-sky-600 text-white">
+                <span className="text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded bg-sky-600 text-white">
                   HIPOTERMIA
                 </span>
               )}
@@ -1066,7 +1116,7 @@ export default function SimuladorMonitorPage() {
       </div>
 
       {showLocalControls && (
-        <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 shrink-0">
+        <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2 shrink-0">
           <div className="flex flex-wrap gap-2">
             {(Object.keys(RHYTHM_PRESETS) as RhythmType[]).map((key) => {
               const preset = RHYTHM_PRESETS[key];
@@ -1083,144 +1133,6 @@ export default function SimuladorMonitorPage() {
                 </button>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL FLOTANTE DEL DESFIBRILADOR DEL ESTUDIANTE */}
-      {showDefibModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs z-40 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-zinc-900 border-2 border-amber-500/60 rounded-3xl p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <span className="text-xl">⚡</span>
-                <h2 className="text-lg font-black uppercase tracking-wide text-amber-400">
-                  Desfibrilador / Cardioversor Bifásico
-                </h2>
-              </div>
-              <button
-                onClick={() => setShowDefibModal(false)}
-                className="px-3.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer"
-              >
-                Minimizar ✕
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-3 bg-black/40 p-4 rounded-2xl border border-zinc-800">
-                <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">
-                  1. Modalidad de Terapia
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => handleSelectDefibMode("defib")}
-                    className={`py-3 px-2 rounded-xl text-xs font-black uppercase transition cursor-pointer ${
-                      defibState.mode === "defib"
-                        ? "bg-red-600 text-white ring-2 ring-white"
-                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-                    }`}
-                  >
-                    Desfibrilación
-                  </button>
-                  <button
-                    onClick={() => handleSelectDefibMode("cardioversion")}
-                    className={`py-3 px-2 rounded-xl text-xs font-black uppercase transition cursor-pointer ${
-                      defibState.mode === "cardioversion"
-                        ? "bg-amber-500 text-black ring-2 ring-white"
-                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-                    }`}
-                  >
-                    Cardioversión
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
-                  <span className="text-xs text-zinc-300 font-semibold">
-                    Sincronización (Onda R):
-                  </span>
-                  <button
-                    onClick={handleToggleSync}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase cursor-pointer ${
-                      defibState.syncMode
-                        ? "bg-amber-500 text-black"
-                        : "bg-zinc-800 text-zinc-400"
-                    }`}
-                  >
-                    {defibState.syncMode ? "Sincronizada" : "No Sincronizada"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-3 bg-black/40 p-4 rounded-2xl border border-zinc-800">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                    2. Energía (Joules)
-                  </span>
-                  <span className="text-base font-mono font-black text-amber-400">
-                    {defibState.energy} J
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {DEFIB_ENERGIES.map((j) => (
-                    <button
-                      key={j}
-                      onClick={() => handleSelectEnergy(j)}
-                      className={`py-2.5 rounded-xl font-mono text-xs font-bold transition cursor-pointer ${
-                        defibState.energy === j
-                          ? "bg-amber-500 text-black font-black ring-2 ring-white"
-                          : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-                      }`}
-                    >
-                      {j}J
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              {defibState.charging && (
-                <div className="w-full bg-black rounded-full h-4 overflow-hidden border border-zinc-700">
-                  <div
-                    className="bg-amber-500 h-full transition-all duration-75"
-                    style={{ width: `${chargeProgress}%` }}
-                  />
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                {!defibState.charged ? (
-                  <button
-                    onClick={handleStudentCharge}
-                    disabled={defibState.charging}
-                    className={`col-span-2 py-4 rounded-2xl font-black text-base uppercase tracking-wider transition cursor-pointer ${
-                      defibState.charging
-                        ? "bg-amber-600 text-white animate-pulse"
-                        : "bg-amber-500 hover:bg-amber-400 text-black"
-                    }`}
-                  >
-                    {defibState.charging
-                      ? `Cargando Capacitor... ${chargeProgress}%`
-                      : `3. Cargar ${defibState.energy} Joules`}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      onClick={handleStudentDeliverShock}
-                      className="py-4 px-4 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-black text-base uppercase tracking-wider animate-pulse shadow-lg shadow-red-950 cursor-pointer"
-                    >
-                      ⚡ APLICAR DESCARGA ({defibState.energy}J)
-                    </button>
-                    <button
-                      onClick={handleStudentDisarm}
-                      className="py-4 px-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-sm uppercase cursor-pointer"
-                    >
-                      Anular Carga
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
           </div>
         </div>
       )}
